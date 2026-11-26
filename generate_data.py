@@ -248,7 +248,7 @@ def build_custodian_and_pending_files(
                 "narrative": "Migrated clean",
             })
             tail_amt = 142.80 if ccy == "GBP" else 96.50
-            tail_date = (AS_OF_DATE - timedelta(days=11)).isoformat()
+            tail_date = (AS_OF_DATE - timedelta(days=3)).isoformat()  # 2026-11-23 (Pay Date)
             legacy_rows.append({
                 "custodian": "LEGACY_CUSTODIAN",
                 "account_id": f"LEG-OMN-{market}",
@@ -264,7 +264,7 @@ def build_custodian_and_pending_files(
                 "narrative": "Residual dividend tail blocking account closure (CASS 7 interface)",
             })
             audit_log.append(
-                f"RESIDUAL_INCOME: {ticker} ({isin}) | Stock migrated, {tail_amt:.2f} {ccy} tail at Legacy (11d)"
+                f"RESIDUAL_INCOME: {ticker} ({isin}) | Stock migrated, {tail_amt:.2f} {ccy} tail at Legacy (3d)"
             )
 
         elif isin in shortfall_specs:
@@ -381,11 +381,11 @@ def build_migration_history_5d() -> pd.DataFrame:
             "migrated_instruments": 6,
             "total_instruments": 30,
             "pct_migrated": 20.0,
-            "open_breaks": 4,
+            "open_breaks": 2,
             "fop_in_transit": 2,
             "shortfall_gbp": 0.00,
             "icrc_breaks": 0,
-            "key_event": "Wave 1A FOP initiated; 2 residual dividend tails flagged on Legacy",
+            "key_event": "Wave 1A FOP initiated; HSBA & ASML migrated post-Record Date",
         },
         {
             "as_of_date": "2026-11-23",
@@ -397,7 +397,7 @@ def build_migration_history_5d() -> pd.DataFrame:
             "fop_in_transit": 4,
             "shortfall_gbp": 0.00,
             "icrc_breaks": 0,
-            "key_event": "DGE & TSLA 10:1 reverse split Ex-Date; AZN & MSFT MT548 REJT",
+            "key_event": "HSBA & ASML dividend tails paid at Legacy; DGE/TSLA split Ex-Date; AZN/MSFT REJT",
         },
         {
             "as_of_date": "2026-11-24",
@@ -474,9 +474,9 @@ def build_corporate_actions_calendar() -> pd.DataFrame:
             "ticker": "HSBA",
             "market": "UK",
             "event_type": "CASH_DIVIDEND",
-            "ex_date": "2026-11-05",
-            "record_date": "2026-11-06",
-            "pay_date": "2026-11-15",
+            "ex_date": "2026-11-12",
+            "record_date": "2026-11-13",
+            "pay_date": "2026-11-23",
             "stage": "RESIDUAL_TAIL_AT_LEGACY",
             "cass_impact": "CASS 7 Sweep Required",
             "details": "£142.80 dividend paid onto Legacy cash account post-FOP migration; blocks exit.",
@@ -487,9 +487,9 @@ def build_corporate_actions_calendar() -> pd.DataFrame:
             "ticker": "ASML",
             "market": "EU",
             "event_type": "CASH_DIVIDEND",
-            "ex_date": "2026-11-05",
-            "record_date": "2026-11-06",
-            "pay_date": "2026-11-15",
+            "ex_date": "2026-11-12",
+            "record_date": "2026-11-13",
+            "pay_date": "2026-11-23",
             "stage": "RESIDUAL_TAIL_AT_LEGACY",
             "cass_impact": "CASS 7 Sweep Required",
             "details": "€96.50 dividend paid onto Legacy cash account post-FOP migration; blocks exit.",

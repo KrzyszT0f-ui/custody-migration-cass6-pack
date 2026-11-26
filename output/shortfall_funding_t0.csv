@@ -1,0 +1,3 @@
+break_id,as_of_date,isin,ticker,market,currency,shortfall_units,close_price_t1,fx_to_gbp,funding_required_gbp,funding_deadline,funding_action,cass_rule
+BRK-005,2026-11-26,GB00B10RZP78,ULVR,UK,GBP,200.0,45.8,1.0,9160.0,2026-11-26 (T+0),TRANSFER_FIRM_CASH_TO_CLIENT_MONEY_BANK_ACCOUNT,CASS 6.6.54R
+BRK-007,2026-11-26,US67066G1040,NVDA,US,USD,75.0,136.4,0.785,8030.55,2026-11-26 (T+0),TRANSFER_FIRM_CASH_TO_CLIENT_MONEY_BANK_ACCOUNT,CASS 6.6.54R

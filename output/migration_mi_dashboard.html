@@ -1,0 +1,561 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>CASS 6 Custody Migration MI Dashboard</title>
+<style>
+    :root {
+        --bg: #f4f6f9;
+        --card: #ffffff;
+        --text: #1e293b;
+        --muted: #64748b;
+        --border: #e2e8f0;
+        --navy: #0f172a;
+        --red: #dc2626;
+        --red-bg: #fef2f2;
+        --amber: #d97706;
+        --amber-bg: #fffbeb;
+        --green: #16a34a;
+        --green-bg: #f0fdf4;
+        --blue: #2563eb;
+        --blue-bg: #eff6ff;
+        --purple: #7c3aed;
+        --purple-bg: #f5f3ff;
+    }
+    * { box-sizing: border-box; }
+    body {
+        margin: 0;
+        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+        background: var(--bg);
+        color: var(--text);
+        line-height: 1.45;
+    }
+    .container { max-width: 1320px; margin: 0 auto; padding: 24px; }
+    header {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: 16px;
+        background: var(--navy);
+        color: #fff;
+        padding: 20px 28px;
+        border-radius: 10px;
+        margin-bottom: 20px;
+    }
+    header h1 { margin: 0; font-size: 20px; font-weight: 600; }
+    header .sub { color: #94a3b8; font-size: 13px; margin-top: 4px; }
+    .badge-go, .badge-nogo {
+        padding: 8px 16px;
+        border-radius: 6px;
+        font-weight: 700;
+        font-size: 13px;
+        letter-spacing: 0.4px;
+    }
+    .badge-go { background: var(--green); color: #fff; }
+    .badge-nogo { background: var(--red); color: #fff; }
+
+    .kpi-grid {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+        gap: 16px;
+        margin-bottom: 20px;
+    }
+    .kpi-card {
+        background: var(--card);
+        border: 1px solid var(--border);
+        border-radius: 10px;
+        padding: 18px 20px;
+    }
+    .kpi-label { font-size: 12px; text-transform: uppercase; color: var(--muted); font-weight: 600; letter-spacing: 0.4px; }
+    .kpi-value { font-size: 26px; font-weight: 700; margin: 6px 0 4px; color: var(--navy); }
+    .kpi-value.danger { color: var(--red); }
+    .kpi-sub { font-size: 12px; color: var(--muted); }
+
+    .icrc-box {
+        padding: 14px 18px;
+        border-radius: 8px;
+        margin-bottom: 20px;
+        font-size: 13px;
+    }
+    .icrc-fail { background: var(--red-bg); border: 1px solid #fecaca; color: #991b1b; }
+    .icrc-ok { background: var(--green-bg); border: 1px solid #bbf7d0; color: #166534; }
+    .icrc-box ul { margin: 6px 0 0 18px; padding: 0; }
+
+    .two-col {
+        display: grid;
+        grid-template-columns: 1fr 1.2fr;
+        gap: 20px;
+        margin-bottom: 20px;
+    }
+    @media (max-width: 960px) { .two-col { grid-template-columns: 1fr; } }
+
+    .panel {
+        background: var(--card);
+        border: 1px solid var(--border);
+        border-radius: 10px;
+        padding: 20px;
+        margin-bottom: 20px;
+    }
+    .panel h2 {
+        margin: 0 0 14px;
+        font-size: 15px;
+        font-weight: 600;
+        color: var(--navy);
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+    }
+
+    .gate-row {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        padding: 9px 0;
+        border-bottom: 1px solid var(--border);
+        font-size: 13px;
+    }
+    .gate-row:last-child { border-bottom: none; }
+    .gate-pill {
+        font-size: 11px;
+        font-weight: 700;
+        padding: 2px 8px;
+        border-radius: 4px;
+        min-width: 46px;
+        text-align: center;
+    }
+    .gate-pass { background: var(--green-bg); color: var(--green); border: 1px solid #bbf7d0; }
+    .gate-fail { background: var(--red-bg); color: var(--red); border: 1px solid #fecaca; }
+    .gate-title { flex: 1; font-weight: 500; }
+    .gate-detail { color: var(--muted); font-size: 12px; }
+
+    .owner-grid {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+        gap: 12px;
+        margin-bottom: 16px;
+    }
+    .owner-card {
+        background: #f8fafc;
+        border: 1px solid var(--border);
+        border-radius: 8px;
+        padding: 12px 14px;
+    }
+    .owner-name { font-weight: 600; font-size: 13px; color: var(--navy); margin-bottom: 6px; }
+    .owner-stats { display: flex; justify-content: space-between; font-size: 12px; color: var(--muted); }
+
+    .filters {
+        display: flex;
+        gap: 10px;
+        flex-wrap: wrap;
+        margin-bottom: 14px;
+    }
+    .filters select {
+        padding: 6px 10px;
+        border: 1px solid var(--border);
+        border-radius: 6px;
+        font-size: 13px;
+        background: #fff;
+        color: var(--text);
+    }
+
+    table { width: 100%; border-collapse: collapse; font-size: 13px; }
+    th {
+        text-align: left;
+        padding: 10px 8px;
+        border-bottom: 2px solid var(--border);
+        font-size: 11px;
+        text-transform: uppercase;
+        color: var(--muted);
+        letter-spacing: 0.3px;
+    }
+    td { padding: 10px 8px; border-bottom: 1px solid var(--border); vertical-align: top; }
+    tr:hover td { background: #f8fafc; }
+    .num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+    .muted { color: var(--muted); }
+    .small { font-size: 12px; }
+
+    .pill {
+        display: inline-block;
+        padding: 2px 8px;
+        border-radius: 4px;
+        font-size: 11px;
+        font-weight: 600;
+        white-space: nowrap;
+    }
+    .pill-red { background: var(--red-bg); color: var(--red); }
+    .pill-amber { background: var(--amber-bg); color: var(--amber); }
+    .pill-blue { background: var(--blue-bg); color: var(--blue); }
+    .pill-purple { background: var(--purple-bg); color: var(--purple); }
+    .pill-gray { background: #f1f5f9; color: #475569; }
+
+    .age-badge {
+        display: inline-block;
+        padding: 2px 7px;
+        border-radius: 10px;
+        font-size: 11px;
+        font-weight: 600;
+    }
+    .age-high { background: var(--red-bg); color: var(--red); }
+    .age-med { background: var(--amber-bg); color: var(--amber); }
+    .age-low { background: #f1f5f9; color: #475569; }
+    .status-text { font-size: 11px; font-weight: 600; color: var(--navy); }
+
+    footer { text-align: center; font-size: 12px; color: var(--muted); margin-top: 12px; }
+</style>
+</head>
+<body>
+<div class="container">
+    <header>
+        <div>
+            <h1>Custody Migration MI Dashboard (FCA CASS 6)</h1>
+            <div class="sub">Omnibus Share Dealing Model | Dual Reconciliation Pack | As of: 2026-11-26</div>
+        </div>
+        <div class="badge-nogo">Legacy Decommission: NO-GO (BLOCKED)</div>
+    </header>
+
+    <div class="kpi-grid">
+        <div class="kpi-card">
+            <div class="kpi-label">Total Assets in Migration</div>
+            <div class="kpi-value">£8,141,158.73</div>
+            <div class="kpi-sub">30 instruments across UK, US, EU</div>
+        </div>
+        <div class="kpi-card">
+            <div class="kpi-label">Positions Migrated</div>
+            <div class="kpi-value">63.3%</div>
+            <div class="kpi-sub">19 / 30 instruments (63.8% by GBP value)</div>
+        </div>
+        <div class="kpi-card">
+            <div class="kpi-label">Open Migration Breaks</div>
+            <div class="kpi-value">11</div>
+            <div class="kpi-sub">+ 1 internal ICRC break(s)</div>
+        </div>
+        <div class="kpi-card">
+            <div class="kpi-label">T+0 Shortfall Funding (CASS 6.6.54R)</div>
+            <div class="kpi-value danger">£17,190.55</div>
+            <div class="kpi-sub">2 unexplained shortfall(s) requiring firm cash today</div>
+        </div>
+    </div>
+
+    
+        <div class="icrc-box icrc-fail">
+            <strong>ICRC ALERT (CASS 6.6.11R / 6.6.14R): 1 Internal Record Break Detected</strong>
+            <ul><li><strong>BATS (GB0002875804)</strong>: Client Total = 1,600, Internal Depot = 1,450, Variance = <strong>-150 units</strong> (Owner: Finance Systems)</li></ul>
+        </div>
+        
+
+    <div class="two-col">
+        <div class="panel" style="margin-bottom:0;">
+            <h2>Legacy Custodian Decommission Gates</h2>
+            
+        <div class="gate-row">
+            <span class="gate-pill gate-fail">FAIL</span>
+            <span class="gate-title">Zero ICRC Internal Record Breaks (CASS 6.6.11R)</span>
+            <span class="gate-detail">1 open break(s)</span>
+        </div>
+        
+        <div class="gate-row">
+            <span class="gate-pill gate-fail">FAIL</span>
+            <span class="gate-title">Zero Unexplained Shortfalls (CASS 6.6.54R)</span>
+            <span class="gate-detail">2 shortfall(s) / £17,190.55</span>
+        </div>
+        
+        <div class="gate-row">
+            <span class="gate-pill gate-fail">FAIL</span>
+            <span class="gate-title">Zero Securities Remaining at Legacy Custodian</span>
+            <span class="gate-detail">8 instrument(s) still at Legacy</span>
+        </div>
+        
+        <div class="gate-row">
+            <span class="gate-pill gate-fail">FAIL</span>
+            <span class="gate-title">Zero Residual Cash / Income Tails at Legacy</span>
+            <span class="gate-detail">2 residual cash tail(s)</span>
+        </div>
+        
+        </div>
+        <div class="panel" style="margin-bottom:0;">
+            <h2>CASS 6.6.54R Shortfall Funding Instruction (T+0)</h2>
+            <table>
+                <thead>
+                    <tr>
+                        <th>Break ID</th>
+                        <th>Instrument</th>
+                        <th>Mkt</th>
+                        <th class="num">Shortfall</th>
+                        <th class="num">T-1 Price</th>
+                        <th class="num">Funding (GBP)</th>
+                        <th>Deadline</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    
+            <tr>
+                <td><strong>BRK-005</strong></td>
+                <td>ULVR <span class="muted">(GB00B10RZP78)</span></td>
+                <td>UK</td>
+                <td class="num">-200</td>
+                <td class="num">45.80 GBP</td>
+                <td class="num"><strong>£9,160.00</strong></td>
+                <td><span class="pill pill-red">2026-11-26 (T+0)</span></td>
+            </tr>
+            
+            <tr>
+                <td><strong>BRK-007</strong></td>
+                <td>NVDA <span class="muted">(US67066G1040)</span></td>
+                <td>US</td>
+                <td class="num">-75</td>
+                <td class="num">136.40 USD</td>
+                <td class="num"><strong>£8,030.55</strong></td>
+                <td><span class="pill pill-red">2026-11-26 (T+0)</span></td>
+            </tr>
+            
+                </tbody>
+            </table>
+        </div>
+    </div>
+
+    <div class="panel">
+        <h2>
+            <span>Single Migration Break Log (CASS 6.6.37R)</span>
+            <span class="muted small" id="rowCountLabel">Showing 11 of 11 breaks</span>
+        </h2>
+
+        <div class="owner-grid">
+            
+        <div class="owner-card">
+            <div class="owner-name">Broker</div>
+            <div class="owner-stats">
+                <span><strong>4</strong> breaks</span>
+                <span>Max age: <strong>5d</strong></span>
+                <span>Perm fix: <strong>4</strong></span>
+            </div>
+        </div>
+        
+        <div class="owner-card">
+            <div class="owner-name">Operations</div>
+            <div class="owner-stats">
+                <span><strong>5</strong> breaks</span>
+                <span>Max age: <strong>11d</strong></span>
+                <span>Perm fix: <strong>0</strong></span>
+            </div>
+        </div>
+        
+        <div class="owner-card">
+            <div class="owner-name">Finance Systems</div>
+            <div class="owner-stats">
+                <span><strong>2</strong> breaks</span>
+                <span>Max age: <strong>3d</strong></span>
+                <span>Perm fix: <strong>2</strong></span>
+            </div>
+        </div>
+        
+        </div>
+
+        <div class="filters">
+            <select id="ownerFilter" onchange="filterTable()">
+                <option value="ALL">All Owners</option>
+                <option value="Broker">Broker</option>
+                <option value="Operations">Operations</option>
+                <option value="Finance Systems">Finance Systems</option>
+            </select>
+            <select id="categoryFilter" onchange="filterTable()">
+                <option value="ALL">All Categories</option>
+                <option value="UNEXPLAINED_SHORTFALL">UNEXPLAINED_SHORTFALL</option>
+                <option value="SSI_PSET_ERROR">SSI_PSET_ERROR</option>
+                <option value="CA_ISIN_MISMATCH">CA_ISIN_MISMATCH</option>
+                <option value="FOP_IN_TRANSIT">FOP_IN_TRANSIT</option>
+                <option value="RESIDUAL_INCOME">RESIDUAL_INCOME</option>
+            </select>
+        </div>
+
+        <table id="breakTable">
+            <thead>
+                <tr>
+                    <th>Break ID</th>
+                    <th>Instrument</th>
+                    <th>Category</th>
+                    <th class="num">Unit Diff</th>
+                    <th class="num">GBP Exposure</th>
+                    <th class="num">Age</th>
+                    <th>Owner</th>
+                    <th>Perm Fix</th>
+                    <th>Status</th>
+                    <th>Details</th>
+                </tr>
+            </thead>
+            <tbody>
+                
+        <tr data-owner="Operations" data-category="RESIDUAL_INCOME">
+            <td><strong>BRK-010</strong></td>
+            <td>HSBA<br><span class="muted small">GB0005405286</span></td>
+            <td><span class="pill pill-gray">RESIDUAL_INCOME</span></td>
+            <td class="num">+0</td>
+            <td class="num">£142.80</td>
+            <td class="num"><span class="age-badge age-high">11d</span></td>
+            <td>Operations</td>
+            <td>No</td>
+            <td><span class="status-text">OPEN</span></td>
+            <td class="small">Residual 142.80 GBP dividend tail at Legacy (CASS 7 sweep needed)</td>
+        </tr>
+        
+        <tr data-owner="Operations" data-category="RESIDUAL_INCOME">
+            <td><strong>BRK-011</strong></td>
+            <td>ASML<br><span class="muted small">NL0010273215</span></td>
+            <td><span class="pill pill-gray">RESIDUAL_INCOME</span></td>
+            <td class="num">+0</td>
+            <td class="num">£82.51</td>
+            <td class="num"><span class="age-badge age-high">11d</span></td>
+            <td>Operations</td>
+            <td>No</td>
+            <td><span class="status-text">OPEN</span></td>
+            <td class="small">Residual 96.50 EUR dividend tail at Legacy (CASS 7 sweep needed)</td>
+        </tr>
+        
+        <tr data-owner="Broker" data-category="SSI_PSET_ERROR">
+            <td><strong>BRK-009</strong></td>
+            <td>MSFT<br><span class="muted small">US5949181045</span></td>
+            <td><span class="pill pill-amber">SSI_PSET_ERROR</span></td>
+            <td class="num">+0</td>
+            <td class="num">£505,561.98</td>
+            <td class="num"><span class="age-badge age-high">5d</span></td>
+            <td>Broker</td>
+            <td>Yes</td>
+            <td><span class="status-text">ACTION_REQUIRED</span></td>
+            <td class="small">MT548 REJT (ICAG_PSET_MISMATCH) on FOP-1005. Stock stranded at Legacy Custodian.</td>
+        </tr>
+        
+        <tr data-owner="Broker" data-category="SSI_PSET_ERROR">
+            <td><strong>BRK-008</strong></td>
+            <td>AZN<br><span class="muted small">GB0009895292</span></td>
+            <td><span class="pill pill-amber">SSI_PSET_ERROR</span></td>
+            <td class="num">+0</td>
+            <td class="num">£234,000.00</td>
+            <td class="num"><span class="age-badge age-med">4d</span></td>
+            <td>Broker</td>
+            <td>Yes</td>
+            <td><span class="status-text">ACTION_REQUIRED</span></td>
+            <td class="small">MT548 REJT (ICAG_PSET_MISMATCH) on FOP-1002. Stock stranded at Legacy Custodian.</td>
+        </tr>
+        
+        <tr data-owner="Finance Systems" data-category="CA_ISIN_MISMATCH">
+            <td><strong>BRK-001</strong></td>
+            <td>DGE<br><span class="muted small">GB0002374006</span></td>
+            <td><span class="pill pill-purple">CA_ISIN_MISMATCH</span></td>
+            <td class="num">-2,300</td>
+            <td class="num">£0.00</td>
+            <td class="num"><span class="age-badge age-med">3d</span></td>
+            <td>Finance Systems</td>
+            <td>Yes</td>
+            <td><span class="status-text">ACTION_REQUIRED</span></td>
+            <td class="small">Old ISIN GB0002374006 (2300 u) vs New ISIN GB00BN99RS01 (230 u). Economic GBP diff: 0.00</td>
+        </tr>
+        
+        <tr data-owner="Finance Systems" data-category="CA_ISIN_MISMATCH">
+            <td><strong>BRK-002</strong></td>
+            <td>TSLA<br><span class="muted small">US88160R1014</span></td>
+            <td><span class="pill pill-purple">CA_ISIN_MISMATCH</span></td>
+            <td class="num">-1,200</td>
+            <td class="num">£0.00</td>
+            <td class="num"><span class="age-badge age-med">3d</span></td>
+            <td>Finance Systems</td>
+            <td>Yes</td>
+            <td><span class="status-text">ACTION_REQUIRED</span></td>
+            <td class="small">Old ISIN US88160R1014 (1200 u) vs New ISIN US88160R9999 (120 u). Economic GBP diff: 0.00</td>
+        </tr>
+        
+        <tr data-owner="Operations" data-category="FOP_IN_TRANSIT">
+            <td><strong>BRK-003</strong></td>
+            <td>SAP<br><span class="muted small">DE0007164600</span></td>
+            <td><span class="pill pill-blue">FOP_IN_TRANSIT</span></td>
+            <td class="num">-970</td>
+            <td class="num">£186,023.20</td>
+            <td class="num"><span class="age-badge age-med">3d</span></td>
+            <td>Operations</td>
+            <td>No</td>
+            <td><span class="status-text">MONITORING</span></td>
+            <td class="small">MT537 FOP-1001 PEND (IN_TRANSIT_CSD)</td>
+        </tr>
+        
+        <tr data-owner="Operations" data-category="FOP_IN_TRANSIT">
+            <td><strong>BRK-006</strong></td>
+            <td>AAPL<br><span class="muted small">US0378331005</span></td>
+            <td><span class="pill pill-blue">FOP_IN_TRANSIT</span></td>
+            <td class="num">-1,200</td>
+            <td class="num">£215,247.00</td>
+            <td class="num"><span class="age-badge age-med">3d</span></td>
+            <td>Operations</td>
+            <td>No</td>
+            <td><span class="status-text">MONITORING</span></td>
+            <td class="small">MT537 FOP-1004 PEND (IN_TRANSIT_CSD)</td>
+        </tr>
+        
+        <tr data-owner="Operations" data-category="FOP_IN_TRANSIT">
+            <td><strong>BRK-004</strong></td>
+            <td>SHEL<br><span class="muted small">GB00B03MLX29</span></td>
+            <td><span class="pill pill-blue">FOP_IN_TRANSIT</span></td>
+            <td class="num">-1,100</td>
+            <td class="num">£28,765.00</td>
+            <td class="num"><span class="age-badge age-low">2d</span></td>
+            <td>Operations</td>
+            <td>No</td>
+            <td><span class="status-text">MONITORING</span></td>
+            <td class="small">MT537 FOP-1003 PEND (IN_TRANSIT_CSD)</td>
+        </tr>
+        
+        <tr data-owner="Broker" data-category="UNEXPLAINED_SHORTFALL">
+            <td><strong>BRK-005</strong></td>
+            <td>ULVR<br><span class="muted small">GB00B10RZP78</span></td>
+            <td><span class="pill pill-red">UNEXPLAINED_SHORTFALL</span></td>
+            <td class="num">-200</td>
+            <td class="num">£9,160.00</td>
+            <td class="num"><span class="age-badge age-low">1d</span></td>
+            <td>Broker</td>
+            <td>Yes</td>
+            <td><span class="status-text">ESCALATED_T0_FUNDING</span></td>
+            <td class="small">Unexplained custody shortfall of 200 units (CASS 6.6.54R)</td>
+        </tr>
+        
+        <tr data-owner="Broker" data-category="UNEXPLAINED_SHORTFALL">
+            <td><strong>BRK-007</strong></td>
+            <td>NVDA<br><span class="muted small">US67066G1040</span></td>
+            <td><span class="pill pill-red">UNEXPLAINED_SHORTFALL</span></td>
+            <td class="num">-75</td>
+            <td class="num">£8,030.55</td>
+            <td class="num"><span class="age-badge age-low">1d</span></td>
+            <td>Broker</td>
+            <td>Yes</td>
+            <td><span class="status-text">ESCALATED_T0_FUNDING</span></td>
+            <td class="small">Unexplained custody shortfall of 75 units (CASS 6.6.54R)</td>
+        </tr>
+        
+            </tbody>
+        </table>
+    </div>
+
+    <footer>
+        Synthetic prototype data generated for demonstration purposes only. Not based on live client or firm records.
+    </footer>
+</div>
+
+<script>
+function filterTable() {
+    const owner = document.getElementById("ownerFilter").value;
+    const category = document.getElementById("categoryFilter").value;
+    const rows = document.querySelectorAll("#breakTable tbody tr");
+    let visible = 0;
+    rows.forEach(row => {
+        const matchOwner = owner === "ALL" || row.dataset.owner === owner;
+        const matchCat = category === "ALL" || row.dataset.category === category;
+        if (matchOwner && matchCat) {
+            row.style.display = "";
+            visible++;
+        } else {
+            row.style.display = "none";
+        }
+    });
+    document.getElementById("rowCountLabel").textContent = `Showing ${visible} of ${rows.length} breaks`;
+}
+</script>
+</body>
+</html>

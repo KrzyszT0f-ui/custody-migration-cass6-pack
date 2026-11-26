@@ -4,8 +4,6 @@ A lightweight, deterministic Python prototype demonstrating end-to-end custody m
 
 **[Open Live Interactive Dashboard](https://krzyszt0f-ui.github.io/custody-migration-cass6-pack/output/migration_mi_dashboard.html)**
 
-![Custody Migration MI Dashboard](docs/dashboard_screenshot.png)
-
 ## Why I Built This
 
 I built this prototype to understand the custody migration and CASS 6 control framework in practice before interviewing for a Finance Operations Change Lead role in custody and client assets. My professional background is fund accounting, investment monitoring, financial control and finance systems change (UBS, Citigroup, BNY Mellon). It is not broker custody operations. This project translates regulatory requirements (CASS 6.6) into a working reconciliation and MI tool, using the same method I applied in finance migrations: mapping, reconciliation, a single break log, root cause analysis, permanent fixes and decommissioning of legacy processes.

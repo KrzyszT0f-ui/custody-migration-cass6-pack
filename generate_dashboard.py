@@ -1,7 +1,8 @@
 """
 Generates a self-contained HTML Management Information (MI) Dashboard
 with IG Group-inspired corporate styling, Dark/Light mode toggle,
-interactive drill-down tabs, and a deterministic CASS 6 Decision Playbook modal.
+interactive drill-down tabs, a deterministic CASS 6 Decision Playbook modal,
+and a cross-linked ISO 15022 / ISO 20022 & FCA CASS Reference Glossary.
 Output: output/migration_mi_dashboard.html
 """
 
@@ -23,6 +24,182 @@ def fmt_gbp(val: float) -> str:
 
 def esc(val: object) -> str:
     return html.escape(str(val))
+
+
+def ref_link(term: str, label: str | None = None) -> str:
+    """Create a subtle clickable link that jumps straight to the Glossary tab."""
+    display = label if label is not None else term
+    return (
+        f'<span class="ref-link" title="View {esc(term)} in Reference Glossary" '
+        f"onclick=\"jumpToGlossary('{esc(term)}')\">{esc(display)}</span>"
+    )
+
+
+# Static Reference Data for Tab 5 (ISO 15022, ISO 20022, FCA CASS, Custody Acronyms)
+MT_GLOSSARY = [
+    (
+        "MT535",
+        "semt.002",
+        "Statement of Holdings",
+        "End-of-day custody balance statement from custodian (units held per ISIN). Primary external input for CASS 6.6.37R dual reconciliation.",
+    ),
+    (
+        "MT536",
+        "semt.017",
+        "Statement of Transactions",
+        "Lists all settled security movements for the day. Used by Broker/Ops to investigate unexplained shortfalls (CASS 6.6.54R).",
+    ),
+    (
+        "MT537",
+        "semt.018",
+        "Statement of Pending Transactions",
+        "Reports open, unsettled FOP and DvP instructions. Used to verify FOP_IN_TRANSIT items and separate them from true shortfalls.",
+    ),
+    (
+        "MT540 / MT542",
+        "sese.023",
+        "Receive / Deliver Free of Payment",
+        "Settlement instructions moving stock between custodians without cash exchange (MT540 Receive Free, MT542 Deliver Free). Core migration messages.",
+    ),
+    (
+        "MT548",
+        "sese.024",
+        "Settlement Status & Processing Advice",
+        "Real-time status update on an instruction (MACH, PEND, REJT) with ISO reason codes. Flags SSI/PSET blockers before decommission.",
+    ),
+    (
+        "MT564",
+        "seev.031",
+        "Corporate Action Notification",
+        "Official notice of upcoming events (e.g. 10:1 reverse split, ISIN change, ex-date). Authoritative source for CA_ISIN_MISMATCH mapping.",
+    ),
+    (
+        "MT566",
+        "seev.036",
+        "Corporate Action Confirmation",
+        "Confirms posted stock/cash entitlement after a corporate action (including fractional cash-in-lieu and dividend payouts).",
+    ),
+    (
+        "MT940 / MT950",
+        "camt.053",
+        "Cash Account Statement",
+        "End-of-day cash statement. Production source for detecting RESIDUAL_INCOME dividend cash tails on Legacy accounts (CASS 7 boundary).",
+    ),
+]
+
+ISO_STATUS_GLOSSARY = [
+    (
+        "PEND",
+        "MT548 / sese.024 Status",
+        "Pending Settlement",
+        "Instruction is open at custodian/CSD and awaiting settlement. Acceptable for FOP_IN_TRANSIT within T+3 (UK/US) or T+5 (EU) SLA.",
+    ),
+    (
+        "REJT",
+        "MT548 / sese.024 Status",
+        "Rejected Instruction",
+        "Instruction failed validation or was rejected by custodian/CSD. Stock remains stranded at Legacy Custodian; requires cancel and re-instruct.",
+    ),
+    (
+        "MACH",
+        "MT548 / sese.024 Status",
+        "Matched",
+        "Delivering and receiving instructions agree on quantity, ISIN, and settlement date at CSD level. Normal state for future-dated DvP trades.",
+    ),
+    (
+        "ICAG",
+        "ISO 15022 Reason Code",
+        "Incorrect Agent",
+        "Receiving or delivering sub-custodian BIC does not match counterparty SSI. Common cause of migration FOP rejections.",
+    ),
+    (
+        "PSET",
+        "ISO 15022 Qualifier",
+        "Place of Settlement",
+        "BIC of the Central Securities Depository (CSD) where settlement occurs (e.g. CREST, DTC, Euroclear). Mismatch triggers REJT.",
+    ),
+]
+
+CASS_AND_TERMS_GLOSSARY = [
+    (
+        "CASS 6.6.11R",
+        "FCA Handbook (CASS 6)",
+        "Internal Custody Record Check (ICRC)",
+        "Requires firms to check internal records regularly to ensure aggregate client entitlements match internal omnibus depot balances.",
+    ),
+    (
+        "CASS 6.6.14R",
+        "FCA Handbook (CASS 6)",
+        "ICRC Independence Requirement",
+        "Mandates that ICRC must compare internal client records against internal depot records ONLY, without relying on external custodian statements.",
+    ),
+    (
+        "CASS 6.6.37R",
+        "FCA Handbook (CASS 6)",
+        "External Custody Reconciliation",
+        "Requires reconciling internal custody records against external third-party custodian statements (in migration: Legacy + New vs Internal Depot).",
+    ),
+    (
+        "CASS 6.6.54R",
+        "FCA Handbook (CASS 6)",
+        "Shortfall Resolution & Funding",
+        "If an unexplained custody shortfall is found, the firm must make it good immediately (T+0) by segregating firm cash into Client Money at T-1 market value.",
+    ),
+    (
+        "CASS 7",
+        "FCA Handbook (CASS 7)",
+        "Client Money Rules",
+        "Governs protection and reconciliation of client cash. Intersects CASS 6 on T+0 shortfall cash cover and residual dividend cash tails.",
+    ),
+    (
+        "ICRC",
+        "Control Acronym",
+        "Internal Custody Record Check",
+        "Daily internal control (CASS 6.6.11R). An ICRC break does not prove which ledger is wrong; if unresolved by cut-off, precautionary T+0 funding applies.",
+    ),
+    (
+        "FOP",
+        "Settlement Method",
+        "Free of Payment",
+        "Transfer of securities between custodians without an associated cash payment. Used for bulk custody migrations.",
+    ),
+    (
+        "DvP",
+        "Settlement Method",
+        "Delivery versus Payment",
+        "Standard client trade settlement where securities and cash exchange simultaneously. Future-dated matched DvP trades are excluded from migration breaks.",
+    ),
+    (
+        "SSI",
+        "Static Data",
+        "Standard Settlement Instructions",
+        "Standing delivery/receipt routing data (account numbers, custodian BICs, PSET). Misconfigured SSIs cause MT548 REJT failures.",
+    ),
+    (
+        "CSD",
+        "Market Infrastructure",
+        "Central Securities Depository",
+        "National or international depository holding securities (e.g. Euroclear UK / CREST, DTC in US, Clearstream/Euroclear in EU).",
+    ),
+    (
+        "ISIN",
+        "ISO 6166",
+        "International Securities ID Number",
+        "12-character unique identifier for a security. Corporate actions like reverse splits issue a new ISIN, creating mapping gaps if static data lags.",
+    ),
+    (
+        "Omnibus",
+        "Custody Model",
+        "Omnibus Client Account",
+        "Single pooled account at the external custodian holding multiple clients' shares together; individual ownership is maintained in the broker's client ledger.",
+    ),
+    (
+        "CF10a",
+        "FCA Governance",
+        "CASS Operational Oversight Function",
+        "Senior individual accountable to the FCA for CASS compliance, approving shortfall funding escalations and legacy custodian decommission sign-off.",
+    ),
+]
 
 
 def main() -> None:
@@ -77,12 +254,28 @@ def main() -> None:
     shortfall_count = len(shortfall_df)
     total_shortfall_gbp = float(shortfall_df["funding_required_gbp"].sum()) if not shortfall_df.empty else 0.0
 
-    # Decommission Readiness Gates
+    # Decommission Readiness Gates (with clickable CASS links)
     gates = [
-        ("Zero ICRC Internal Record Breaks (CASS 6.6.11R)", icrc_break_count == 0, f"{icrc_break_count} open break(s)"),
-        ("Zero Unexplained Shortfalls (CASS 6.6.54R)", shortfall_count == 0, f"{shortfall_count} shortfall(s) / {fmt_gbp(total_shortfall_gbp)}"),
-        ("Zero Securities Remaining at Legacy Custodian", len(legacy_sec) == 0, f"{len(legacy_sec)} instrument(s) still at Legacy"),
-        ("Zero Residual Cash / Income Tails at Legacy", len(legacy_tails) == 0, f"{len(legacy_tails)} residual cash tail(s)"),
+        (
+            f"Zero {ref_link('ICRC')} Internal Record Breaks ({ref_link('CASS 6.6.11R')})",
+            icrc_break_count == 0,
+            f"{icrc_break_count} open break(s)",
+        ),
+        (
+            f"Zero Unexplained Shortfalls ({ref_link('CASS 6.6.54R')})",
+            shortfall_count == 0,
+            f"{shortfall_count} shortfall(s) / {fmt_gbp(total_shortfall_gbp)}",
+        ),
+        (
+            f"Zero Securities Remaining at Legacy Custodian ({ref_link('MT535')})",
+            len(legacy_sec) == 0,
+            f"{len(legacy_sec)} instrument(s) still at Legacy",
+        ),
+        (
+            f"Zero Residual Cash / Income Tails at Legacy ({ref_link('CASS 7')})",
+            len(legacy_tails) == 0,
+            f"{len(legacy_tails)} residual cash tail(s)",
+        ),
     ]
     is_go = all(passed for _, passed, _ in gates)
     readiness_label = "GO FOR DECOMMISSION" if is_go else "NO-GO (BLOCKED)"
@@ -94,9 +287,10 @@ def main() -> None:
     # --- TAB 1: EXECUTIVE OVERVIEW COMPONENTS ---
     if icrc_breaks.empty:
         icrc_banner_html = (
-            '<div class="icrc-box icrc-ok">'
-            '<strong>ICRC (CASS 6.6.11R): PASS</strong> - Client ledger reconciles 100% to internal omnibus depot.'
-            '</div>'
+            f'<div class="icrc-box icrc-ok">'
+            f"<strong>{ref_link('ICRC')} ({ref_link('CASS 6.6.11R')}): PASS</strong>: "
+            f"Client ledger reconciles 100% to internal omnibus depot."
+            f"</div>"
         )
     else:
         items_list = []
@@ -111,7 +305,9 @@ def main() -> None:
 
             playbook_data[pb_key] = {
                 "title": f"ICRC Internal Record Break: {ticker} ({isin})",
-                "rule": "FCA CASS 6.6.11R / 6.6.14R / 6.6.54R",
+                "rule": "CASS 6.6.11R",
+                "rule_label": "FCA CASS 6.6.11R / 6.6.14R / 6.6.54R",
+                "related_terms": ["CASS 6.6.11R", "CASS 6.6.14R", "CASS 6.6.54R", "ICRC", "CF10a"],
                 "owner": "Finance Systems (Escalation: CASS Oversight / CF10a)",
                 "impact": f"Potential T+0 Precautionary Funding: {fmt_gbp(precautionary_gbp)} ({abs(var_u):,.0f} units at T-1 close)",
                 "summary": (
@@ -145,7 +341,7 @@ def main() -> None:
         icrc_banner_html = f"""
         <div class="icrc-box icrc-fail">
             <div class="icrc-header">
-                <strong>ICRC ALERT (CASS 6.6.11R / 6.6.14R): {icrc_break_count} Internal Record Break Detected</strong>
+                <strong>{ref_link('ICRC')} ALERT ({ref_link('CASS 6.6.11R')} / {ref_link('CASS 6.6.14R')}): {icrc_break_count} Internal Record Break Detected</strong>
             </div>
             <ul>{"".join(items_list)}</ul>
         </div>
@@ -156,11 +352,11 @@ def main() -> None:
         f"""
         <div class="gate-row">
             <span class="gate-pill {'gate-pass' if passed else 'gate-fail'}">{'PASS' if passed else 'FAIL'}</span>
-            <span class="gate-title">{esc(title)}</span>
+            <span class="gate-title">{title_html}</span>
             <span class="gate-detail">{esc(detail)}</span>
         </div>
         """
-        for title, passed, detail in gates
+        for title_html, passed, detail in gates
     )
 
     # Shortfall Table Rows
@@ -207,7 +403,7 @@ def main() -> None:
         </div>
         """
 
-    # Break Log Table Rows + Playbook entries for each break
+    # Break Log Table Rows + Playbook entries
     cat_styles = {
         "UNEXPLAINED_SHORTFALL": "pill-red",
         "SSI_PSET_ERROR": "pill-amber",
@@ -228,11 +424,12 @@ def main() -> None:
         perm_txt = "Yes" if bool(r["permanent_fix_required"]) else "No"
         age_cls = "age-high" if age >= 5 else ("age-med" if age >= 3 else "age-low")
 
-        # Populate deterministic playbook per category
         if cat == "UNEXPLAINED_SHORTFALL":
             playbook_data[bid] = {
-                "title": f"{bid}: Unexplained Custody Shortfall - {ticker} ({isin})",
-                "rule": "FCA CASS 6.6.54R (Mandatory T+0 Firm Cash Cover)",
+                "title": f"{bid}: Unexplained Custody Shortfall ({ticker} / {isin})",
+                "rule": "CASS 6.6.54R",
+                "rule_label": "FCA CASS 6.6.54R (Mandatory T+0 Firm Cash Cover)",
+                "related_terms": ["CASS 6.6.54R", "MT536", "MT535", "CASS 7"],
                 "owner": "Broker & Treasury",
                 "impact": f"Mandatory T+0 Funding: {fmt_gbp(exp_gbp)} (No discretion to defer)",
                 "summary": str(r["details"]),
@@ -248,8 +445,10 @@ def main() -> None:
             }
         elif cat == "CA_ISIN_MISMATCH":
             playbook_data[bid] = {
-                "title": f"{bid}: Corporate Action ISIN Mapping Gap - {ticker}",
-                "rule": "FCA CASS 6.6.37R (Reference Data & CA Processing)",
+                "title": f"{bid}: Corporate Action ISIN Mapping Gap ({ticker})",
+                "rule": "CASS 6.6.37R",
+                "rule_label": "FCA CASS 6.6.37R (Reference Data & CA Processing)",
+                "related_terms": ["CASS 6.6.37R", "MT564", "MT566", "ISIN", "CASS 7"],
                 "owner": "Finance Systems & Corporate Actions",
                 "impact": f"Economic GBP Diff: {fmt_gbp(exp_gbp)} (No T+0 funding, but high client trading risk)",
                 "summary": str(r["details"]),
@@ -265,8 +464,10 @@ def main() -> None:
             }
         elif cat == "FOP_IN_TRANSIT":
             playbook_data[bid] = {
-                "title": f"{bid}: FOP Migration In-Transit - {ticker} ({isin})",
-                "rule": "FCA CASS 6.6.37R / CASS 6.6.54R Escalation Threshold",
+                "title": f"{bid}: FOP Migration In-Transit ({ticker} / {isin})",
+                "rule": "CASS 6.6.37R",
+                "rule_label": "FCA CASS 6.6.37R / CASS 6.6.54R Escalation Threshold",
+                "related_terms": ["FOP", "MT537", "PEND", "CSD", "CASS 6.6.54R", "CF10a"],
                 "owner": "Operations (Settlements)",
                 "impact": f"Value in transit: {fmt_gbp(exp_gbp)} | Current Age: {age} day(s)",
                 "summary": str(r["details"]),
@@ -282,13 +483,15 @@ def main() -> None:
             }
         elif cat == "SSI_PSET_ERROR":
             playbook_data[bid] = {
-                "title": f"{bid}: SSI / PSET Rejection - {ticker} ({isin})",
-                "rule": "FCA CASS 6.6.37R (Decommission Blocker)",
+                "title": f"{bid}: SSI / PSET Rejection ({ticker} / {isin})",
+                "rule": "CASS 6.6.37R",
+                "rule_label": "FCA CASS 6.6.37R (Decommission Blocker)",
+                "related_terms": ["MT548", "REJT", "ICAG", "PSET", "SSI", "MT540 / MT542"],
                 "owner": "Broker & Static Data",
                 "impact": f"Stranded Value at Legacy: {fmt_gbp(exp_gbp)} | Zero unit shortfall (held safely at Legacy)",
                 "summary": str(r["details"]),
                 "hypotheses": [
-                    "Place of Settlement (PSET) or receiving agent BIC mismatch between Legacy and New Custodian instructions.",
+                    "Place of Settlement (PSET) or receiving agent BIC (ICAG) mismatch between Legacy and New Custodian instructions.",
                     "No client asset shortfall exists because units remain segregated at Legacy, but Legacy account cannot be closed."
                 ],
                 "steps": [
@@ -299,8 +502,10 @@ def main() -> None:
             }
         else:  # RESIDUAL_INCOME
             playbook_data[bid] = {
-                "title": f"{bid}: Residual Dividend Cash Tail - {ticker} ({isin})",
-                "rule": "FCA CASS 6 / CASS 7 Boundary (Account Closure Gate)",
+                "title": f"{bid}: Residual Dividend Cash Tail ({ticker} / {isin})",
+                "rule": "CASS 7",
+                "rule_label": "FCA CASS 6 / CASS 7 Boundary (Account Closure Gate)",
+                "related_terms": ["CASS 7", "MT940 / MT950", "MT566", "MT535"],
                 "owner": "Operations (Income & Cash)",
                 "impact": f"Residual Cash at Legacy: {fmt_gbp(exp_gbp)} | Age: {age} day(s) | Blocks Decommission",
                 "summary": str(r["details"]),
@@ -315,7 +520,6 @@ def main() -> None:
                 ],
             }
 
-        # Choose most relevant target tab for drill-down
         if cat in ("FOP_IN_TRANSIT", "SSI_PSET_ERROR"):
             target_tab = "tab-mt537"
             target_query = isin
@@ -378,7 +582,7 @@ def main() -> None:
         </tr>
         """
 
-    # --- TAB 3: DEPOT VS CUSTODIANS (DUAL RECON SOURCE) ---
+    # --- TAB 3: DEPOT VS CUSTODIANS ---
     leg_agg = legacy_sec.groupby("isin", as_index=False)["units"].sum().rename(columns={"units": "legacy_units"})
     new_agg = new_sec.groupby("isin", as_index=False).agg(
         new_units=("units", "sum"),
@@ -441,7 +645,7 @@ def main() -> None:
         </tr>
         """
 
-    # --- TAB 4: PENDING INSTRUCTIONS (MT537 / MT548) ---
+    # --- TAB 4: PENDING INSTRUCTIONS MT537 / MT548 ---
     status_pill_map = {
         "PEND": "pill-blue",
         "REJT": "pill-amber",
@@ -451,6 +655,12 @@ def main() -> None:
     for _, r in pending_mt537.iterrows():
         st = str(r["mt548_status"])
         st_cls = status_pill_map.get(st, "pill-gray")
+        reason = str(r["mt548_reason"])
+        reason_html = (
+            f"{ref_link('ICAG')} / {ref_link('PSET')} MISMATCH"
+            if reason == "ICAG_PSET_MISMATCH"
+            else esc(reason)
+        )
         mt537_rows_html += f"""
         <tr data-search="{esc(r['isin'])} {esc(r['ticker'])} {esc(r['instruction_ref'])} {esc(st)}">
             <td class="mono"><strong>{esc(r['instruction_ref'])}</strong></td>
@@ -461,11 +671,49 @@ def main() -> None:
             <td class="num mono">{float(r['units']):,.0f}</td>
             <td class="mono small">{esc(r['instruction_date'])}</td>
             <td class="mono small">{esc(r['intended_settlement_date'])}</td>
-            <td><span class="pill {st_cls}">{esc(st)}</span></td>
-            <td class="mono small">{esc(r['mt548_reason'])}</td>
+            <td><span class="pill {st_cls} clickable-pill" title="View {esc(st)} in Glossary" onclick="jumpToGlossary('{esc(st)}')">{esc(st)}</span></td>
+            <td class="mono small">{reason_html}</td>
         </tr>
         """
 
+    # --- TAB 5: REFERENCE & GLOSSARY TABLES ---
+    mt_glossary_rows = "".join(
+        f"""
+        <tr class="glossary-row" data-term="{esc(code)}" data-search="{esc(code)} {esc(iso20022)} {esc(name)} {esc(desc)}">
+            <td class="mono"><strong>{esc(code)}</strong></td>
+            <td class="mono"><span class="pill pill-blue">{esc(iso20022)}</span></td>
+            <td><strong>{esc(name)}</strong></td>
+            <td class="small">{esc(desc)}</td>
+        </tr>
+        """
+        for code, iso20022, name, desc in MT_GLOSSARY
+    )
+
+    iso_status_rows = "".join(
+        f"""
+        <tr class="glossary-row" data-term="{esc(code)}" data-search="{esc(code)} {esc(source)} {esc(name)} {esc(desc)}">
+            <td class="mono"><strong>{esc(code)}</strong></td>
+            <td class="small muted">{esc(source)}</td>
+            <td><strong>{esc(name)}</strong></td>
+            <td class="small">{esc(desc)}</td>
+        </tr>
+        """
+        for code, source, name, desc in ISO_STATUS_GLOSSARY
+    )
+
+    cass_glossary_rows = "".join(
+        f"""
+        <tr class="glossary-row" data-term="{esc(code)}" data-search="{esc(code)} {esc(cat)} {esc(name)} {esc(desc)}">
+            <td class="mono"><strong>{esc(code)}</strong></td>
+            <td><span class="pill pill-gray">{esc(cat)}</span></td>
+            <td><strong>{esc(name)}</strong></td>
+            <td class="small">{esc(desc)}</td>
+        </tr>
+        """
+        for code, cat, name, desc in CASS_AND_TERMS_GLOSSARY
+    )
+
+    total_glossary_terms = len(MT_GLOSSARY) + len(ISO_STATUS_GLOSSARY) + len(CASS_AND_TERMS_GLOSSARY)
     playbook_json = json.dumps(playbook_data).replace("</", "<\\/")
 
     html_template = """<!DOCTYPE html>
@@ -554,6 +802,19 @@ def main() -> None:
     .mono { font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
     .container { max-width: 1380px; margin: 0 auto; padding: 20px 24px 36px; }
 
+    /* Subtle clickable glossary cross-references */
+    .ref-link {
+        border-bottom: 1.5px dotted currentColor;
+        cursor: pointer;
+        transition: color 0.15s, border-color 0.15s;
+    }
+    .ref-link:hover {
+        color: var(--ig-red);
+        border-bottom-color: var(--ig-red);
+    }
+    .clickable-pill { cursor: pointer; }
+    .clickable-pill:hover { opacity: 0.85; text-decoration: underline; }
+
     header {
         display: flex;
         justify-content: space-between;
@@ -600,7 +861,7 @@ def main() -> None:
 
     .tabs {
         display: flex;
-        gap: 8px;
+        gap: 6px;
         flex-wrap: wrap;
         border-bottom: 1px solid var(--border);
         margin-bottom: 20px;
@@ -611,7 +872,7 @@ def main() -> None:
         border: none;
         border-bottom: 3px solid transparent;
         color: var(--muted);
-        padding: 10px 16px;
+        padding: 10px 14px;
         font-size: 13px;
         font-weight: 600;
         cursor: pointer;
@@ -700,7 +961,7 @@ def main() -> None:
         color: var(--text);
         font-family: inherit;
     }
-    .filters input { min-width: 240px; }
+    .filters input { min-width: 260px; }
     .filters input:focus, .filters select:focus { outline: 2px solid var(--ig-red); border-color: transparent; }
 
     .btn-xs, .btn-inline {
@@ -736,6 +997,10 @@ def main() -> None:
     tr:hover td { background: var(--row-hover); }
     .row-highlight-red td { background: var(--hl-red); }
     .row-highlight-amber td { background: var(--hl-amber); }
+    .glossary-focus td {
+        background: var(--red-bg) !important;
+        transition: background 0.3s ease;
+    }
     .num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
     .muted { color: var(--muted); }
     .small { font-size: 12px; }
@@ -785,20 +1050,14 @@ def main() -> None:
         border: 1px solid var(--border);
         border-top: 4px solid var(--ig-red);
         border-radius: 10px;
-        max-width: 680px;
+        max-width: 700px;
         width: 100%;
         max-height: 88vh;
         overflow-y: auto;
         padding: 22px 26px;
         box-shadow: 0 20px 45px rgba(0, 0, 0, 0.35);
     }
-    .modal-top {
-        display: flex;
-        justify-content: space-between;
-        align-items: flex-start;
-        gap: 12px;
-        margin-bottom: 12px;
-    }
+    .modal-top { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; margin-bottom: 12px; }
     .modal-top h3 { margin: 0; font-size: 17px; font-weight: 700; }
     .modal-close {
         background: transparent;
@@ -811,12 +1070,7 @@ def main() -> None:
         font-size: 13px;
     }
     .modal-close:hover { border-color: var(--ig-red); color: var(--ig-red); }
-    .modal-meta {
-        display: flex;
-        flex-wrap: wrap;
-        gap: 8px;
-        margin-bottom: 14px;
-    }
+    .modal-meta { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 14px; }
     .modal-impact {
         background: var(--red-bg);
         border: 1px solid var(--red-border);
@@ -838,6 +1092,7 @@ def main() -> None:
     .modal-card p { margin: 0 0 10px; font-size: 13.5px; }
     .modal-card ul { margin: 0 0 10px 18px; padding: 0; font-size: 13.5px; }
     .modal-card li { margin-bottom: 6px; }
+    .modal-tags { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
 
     footer { text-align: center; font-size: 12px; color: var(--muted); margin-top: 16px; }
 </style>
@@ -849,7 +1104,7 @@ def main() -> None:
             <div class="brand-mark"></div>
             <div>
                 <h1>Custody Migration MI Dashboard (FCA CASS 6)</h1>
-                <div class="sub">Omnibus Share Dealing Model | Dual Reconciliation Pack | As of: __AS_OF_DATE__</div>
+                <div class="sub">__OMNIBUS_LINK__ Share Dealing Model | Dual Reconciliation Pack | As of: __AS_OF_DATE__</div>
             </div>
         </div>
         <div class="header-actions">
@@ -871,6 +1126,9 @@ def main() -> None:
         <button class="tab-btn" data-tab="tab-mt537" onclick="switchTab('tab-mt537')">
             Pending MT537 / MT548 <span class="tab-count">__MT537_ROW_COUNT__</span>
         </button>
+        <button class="tab-btn" data-tab="tab-glossary" onclick="switchTab('tab-glossary')">
+            Reference &amp; Glossary <span class="tab-count">__GLOSSARY_COUNT__</span>
+        </button>
     </nav>
 
     <!-- TAB 1: EXECUTIVE OVERVIEW -->
@@ -889,10 +1147,10 @@ def main() -> None:
             <div class="kpi-card">
                 <div class="kpi-label">Open Migration Breaks</div>
                 <div class="kpi-value">__EXT_BREAK_COUNT__</div>
-                <div class="kpi-sub">+ __ICRC_BREAK_COUNT__ internal ICRC break(s)</div>
+                <div class="kpi-sub">+ __ICRC_BREAK_COUNT__ internal __ICRC_LINK__ break(s)</div>
             </div>
             <div class="kpi-card">
-                <div class="kpi-label">T+0 Shortfall Funding (CASS 6.6.54R)</div>
+                <div class="kpi-label">T+0 Shortfall Funding (__CASS_6654_LINK__)</div>
                 <div class="kpi-value danger">__TOTAL_SHORTFALL_GBP__</div>
                 <div class="kpi-sub">__SHORTFALL_COUNT__ unexplained shortfall(s) requiring firm cash today</div>
             </div>
@@ -906,7 +1164,7 @@ def main() -> None:
                 __GATES_HTML__
             </div>
             <div class="panel" style="margin-bottom:0;">
-                <h2>CASS 6.6.54R Shortfall Funding Instruction (T+0)</h2>
+                <h2>__CASS_6654_LINK__ Shortfall Funding Instruction (T+0)</h2>
                 <table>
                     <thead>
                         <tr>
@@ -928,7 +1186,7 @@ def main() -> None:
 
         <div class="panel">
             <h2>
-                <span>Single Migration Break Log (CASS 6.6.37R)</span>
+                <span>Single Migration Break Log (__CASS_6637_LINK__)</span>
                 <span class="muted small" id="breakCountLabel">Showing __EXT_BREAK_COUNT__ of __EXT_BREAK_COUNT__ breaks</span>
             </h2>
 
@@ -980,7 +1238,7 @@ def main() -> None:
     <section id="tab-icrc" class="tab-pane">
         <div class="panel">
             <h2>
-                <span>Internal Custody Record Check (CASS 6.6.11R / 6.6.14R)</span>
+                <span>Internal Custody Record Check (__CASS_6611_LINK__ / __CASS_6614_LINK__)</span>
                 <span class="muted small">Strictly Client Ledger vs Internal Depot (zero custodian input)</span>
             </h2>
             <div class="filters">
@@ -991,7 +1249,7 @@ def main() -> None:
             <table id="icrcTable">
                 <thead>
                     <tr>
-                        <th>ISIN</th>
+                        <th>__ISIN_LINK__</th>
                         <th>Ticker</th>
                         <th>Mkt</th>
                         <th class="num">Client Ledger Total</th>
@@ -1010,7 +1268,7 @@ def main() -> None:
         <div class="panel">
             <h2>
                 <span>Underlying Client Sub-Ledger (client_ledger.csv)</span>
-                <span class="muted small">Individual client positions backing the omnibus depot</span>
+                <span class="muted small">Individual client positions backing the __OMNIBUS_LINK__ depot</span>
             </h2>
             <div class="filters">
                 <input type="text" id="clientSearch" placeholder="Filter by ISIN, Ticker, or Client ID (e.g. GB0002875804)..." oninput="filterClientTable()">
@@ -1043,8 +1301,8 @@ def main() -> None:
     <section id="tab-dual" class="tab-pane">
         <div class="panel">
             <h2>
-                <span>Dual External Custody Reconciliation Source (CASS 6.6.37R)</span>
-                <span class="muted small">Internal Depot vs (Legacy MT535 + New MT535)</span>
+                <span>Dual External Custody Reconciliation Source (__CASS_6637_LINK__)</span>
+                <span class="muted small">Internal Depot vs (Legacy __MT535_LINK__ + New __MT535_LINK__)</span>
             </h2>
             <div class="filters">
                 <input type="text" id="dualSearch" placeholder="Filter by ISIN, Ticker, or Market (e.g. DGE, ULVR)..." oninput="filterSimpleTable('dualTable', 'dualSearch')">
@@ -1073,8 +1331,8 @@ def main() -> None:
 
         <div class="panel">
             <h2>
-                <span>Legacy Residual Cash / Income Tails (CASS 7 Interface)</span>
-                <span class="muted small">Blocking Legacy Custodian account closure</span>
+                <span>Legacy Residual Cash / Income Tails (__CASS_7_LINK__ Interface)</span>
+                <span class="muted small">Production source: __MT940_LINK__ / __MT566_LINK__ (blocks Legacy account closure)</span>
             </h2>
             <table>
                 <thead>
@@ -1100,8 +1358,8 @@ def main() -> None:
     <section id="tab-mt537" class="tab-pane">
         <div class="panel">
             <h2>
-                <span>Open Settlement &amp; Migration Instructions (pending_instructions_mt537.csv)</span>
-                <span class="muted small">Includes FOP PEND, SSI/PSET REJT, and normal future-dated DvP MACH</span>
+                <span>Open Settlement &amp; Migration Instructions (__MT537_LINK__ / __MT548_LINK__)</span>
+                <span class="muted small">Includes __FOP_LINK__ PEND, __SSI_LINK__/__PSET_LINK__ REJT, and future-dated __DVP_LINK__ MACH</span>
             </h2>
             <div class="filters">
                 <input type="text" id="mt537Search" placeholder="Filter by ISIN, Ticker, Ref, or Status (PEND/REJT/MACH)..." oninput="filterSimpleTable('mt537Table', 'mt537Search')">
@@ -1129,6 +1387,80 @@ def main() -> None:
         </div>
     </section>
 
+    <!-- TAB 5: REFERENCE & GLOSSARY -->
+    <section id="tab-glossary" class="tab-pane">
+        <div class="panel">
+            <h2>
+                <span>Quick Reference Search (ISO 15022, ISO 20022, FCA CASS 6 / 7)</span>
+                <span class="muted small">Click any dotted code across the dashboard to jump directly here</span>
+            </h2>
+            <div class="filters" style="margin-bottom:0;">
+                <input type="text" id="glossarySearch" placeholder="Search code, rule, or acronym (e.g. MT537, semt.018, CASS 6.6.54R, PSET)..." oninput="filterGlossary()">
+                <button class="btn-xs" onclick="clearGlossaryFilter()">Show All</button>
+            </div>
+        </div>
+
+        <div class="panel">
+            <h2>
+                <span>1. SWIFT ISO 15022 (MT) &amp; ISO 20022 Message Mapping</span>
+                <span class="muted small">Core custody, settlement, corporate action, and cash messages</span>
+            </h2>
+            <table id="glossaryMtTable">
+                <thead>
+                    <tr>
+                        <th style="width:140px;">ISO 15022 (MT)</th>
+                        <th style="width:120px;">ISO 20022</th>
+                        <th style="width:240px;">Message Name</th>
+                        <th>Role in Custody Migration</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    __MT_GLOSSARY_ROWS__
+                </tbody>
+            </table>
+        </div>
+
+        <div class="panel">
+            <h2>
+                <span>2. Settlement Status &amp; Reason Codes (ISO 15022)</span>
+                <span class="muted small">MT548 / sese.024 statuses and rejection qualifiers</span>
+            </h2>
+            <table id="glossaryStatusTable">
+                <thead>
+                    <tr>
+                        <th style="width:140px;">Code</th>
+                        <th style="width:180px;">Source</th>
+                        <th style="width:200px;">Meaning</th>
+                        <th>Operational Action</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    __ISO_STATUS_ROWS__
+                </tbody>
+            </table>
+        </div>
+
+        <div class="panel">
+            <h2>
+                <span>3. FCA CASS Rules &amp; Custody Acronyms</span>
+                <span class="muted small">UK regulatory framework and omnibus share dealing terminology</span>
+            </h2>
+            <table id="glossaryCassTable">
+                <thead>
+                    <tr>
+                        <th style="width:140px;">Rule / Term</th>
+                        <th style="width:180px;">Category</th>
+                        <th style="width:240px;">Full Name</th>
+                        <th>Practical Meaning &amp; Control Impact</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    __CASS_GLOSSARY_ROWS__
+                </tbody>
+            </table>
+        </div>
+    </section>
+
     <footer>
         Synthetic prototype data generated for demonstration purposes only. Not based on live client or firm records.
     </footer>
@@ -1142,7 +1474,7 @@ def main() -> None:
             <button class="modal-close" onclick="closePlaybook()">ESC / Close</button>
         </div>
         <div class="modal-meta">
-            <span class="pill pill-gray" id="pbRule"></span>
+            <span class="pill pill-gray clickable-pill" id="pbRule" title="Open rule in Glossary"></span>
             <span class="pill pill-blue" id="pbOwner"></span>
         </div>
         <div class="modal-impact" id="pbImpact"></div>
@@ -1152,6 +1484,8 @@ def main() -> None:
         <ul id="pbHypotheses"></ul>
         <div class="modal-section-title">Required Resolution &amp; Escalation Steps</div>
         <ul id="pbSteps"></ul>
+        <div class="modal-section-title">Related Reference Codes (Click to open Glossary)</div>
+        <div class="modal-tags" id="pbTags"></div>
     </div>
 </div>
 
@@ -1162,7 +1496,11 @@ function openPlaybook(key) {
     const item = PLAYBOOK[key];
     if (!item) return;
     document.getElementById("pbTitle").textContent = item.title;
-    document.getElementById("pbRule").textContent = item.rule;
+
+    const ruleEl = document.getElementById("pbRule");
+    ruleEl.textContent = item.rule_label || item.rule;
+    ruleEl.onclick = () => jumpToGlossary(item.rule);
+
     document.getElementById("pbOwner").textContent = "Owner: " + item.owner;
     document.getElementById("pbImpact").textContent = item.impact;
     document.getElementById("pbSummary").textContent = item.summary;
@@ -1183,6 +1521,16 @@ function openPlaybook(key) {
         stepList.appendChild(li);
     });
 
+    const tagsEl = document.getElementById("pbTags");
+    tagsEl.innerHTML = "";
+    (item.related_terms || []).forEach(term => {
+        const btn = document.createElement("button");
+        btn.className = "btn-xs";
+        btn.textContent = term + " ->";
+        btn.onclick = () => jumpToGlossary(term);
+        tagsEl.appendChild(btn);
+    });
+
     document.getElementById("playbookModal").classList.add("open");
 }
 
@@ -1193,6 +1541,50 @@ function closePlaybook() {
 document.addEventListener("keydown", e => {
     if (e.key === "Escape") closePlaybook();
 });
+
+// Jump directly to a term in Tab 5 (Reference & Glossary) and highlight it
+function jumpToGlossary(term) {
+    closePlaybook();
+    switchTab("tab-glossary");
+    const input = document.getElementById("glossarySearch");
+    input.value = "";
+    filterGlossary();
+
+    const rows = document.querySelectorAll(".glossary-row");
+    rows.forEach(r => r.classList.remove("glossary-focus"));
+
+    const needle = term.toLowerCase();
+    let targetRow = null;
+    rows.forEach(r => {
+        const t = (r.dataset.term || "").toLowerCase();
+        if (t === needle || (!targetRow && t.includes(needle))) {
+            targetRow = r;
+        }
+    });
+
+    if (targetRow) {
+        targetRow.classList.add("glossary-focus");
+        targetRow.scrollIntoView({ behavior: "smooth", block: "center" });
+    } else {
+        input.value = term;
+        filterGlossary();
+    }
+}
+
+function filterGlossary() {
+    const q = document.getElementById("glossarySearch").value.trim().toLowerCase();
+    const rows = document.querySelectorAll(".glossary-row");
+    rows.forEach(row => {
+        row.classList.remove("glossary-focus");
+        const hay = (row.dataset.search || row.textContent).toLowerCase();
+        row.style.display = !q || hay.includes(q) ? "" : "none";
+    });
+}
+
+function clearGlossaryFilter() {
+    document.getElementById("glossarySearch").value = "";
+    filterGlossary();
+}
 
 function applyTheme(theme) {
     document.documentElement.setAttribute("data-theme", theme);
@@ -1312,6 +1704,7 @@ function filterClientTable() {
         "__CLIENT_ROW_COUNT__": str(len(client_ledger)),
         "__DUAL_ROW_COUNT__": str(len(dual_df)),
         "__MT537_ROW_COUNT__": str(len(pending_mt537)),
+        "__GLOSSARY_COUNT__": str(total_glossary_terms),
         "__ICRC_BANNER_HTML__": icrc_banner_html,
         "__GATES_HTML__": gates_html,
         "__SHORTFALL_ROWS_HTML__": shortfall_rows_html,
@@ -1322,7 +1715,28 @@ function filterClientTable() {
         "__DUAL_ROWS_HTML__": dual_rows_html,
         "__TAILS_ROWS_HTML__": tails_rows_html,
         "__MT537_ROWS_HTML__": mt537_rows_html,
+        "__MT_GLOSSARY_ROWS__": mt_glossary_rows,
+        "__ISO_STATUS_ROWS__": iso_status_rows,
+        "__CASS_GLOSSARY_ROWS__": cass_glossary_rows,
         "__PLAYBOOK_JSON__": playbook_json,
+        # Cross-reference links
+        "__OMNIBUS_LINK__": ref_link("Omnibus"),
+        "__ICRC_LINK__": ref_link("ICRC"),
+        "__CASS_6611_LINK__": ref_link("CASS 6.6.11R"),
+        "__CASS_6614_LINK__": ref_link("CASS 6.6.14R"),
+        "__CASS_6637_LINK__": ref_link("CASS 6.6.37R"),
+        "__CASS_6654_LINK__": ref_link("CASS 6.6.54R"),
+        "__CASS_7_LINK__": ref_link("CASS 7"),
+        "__ISIN_LINK__": ref_link("ISIN"),
+        "__MT535_LINK__": ref_link("MT535"),
+        "__MT537_LINK__": ref_link("MT537"),
+        "__MT548_LINK__": ref_link("MT548"),
+        "__MT566_LINK__": ref_link("MT566"),
+        "__MT940_LINK__": ref_link("MT940 / MT950", "MT940"),
+        "__FOP_LINK__": ref_link("FOP"),
+        "__DVP_LINK__": ref_link("DvP"),
+        "__SSI_LINK__": ref_link("SSI"),
+        "__PSET_LINK__": ref_link("PSET"),
     }
 
     html_doc = html_template
@@ -1331,7 +1745,7 @@ function filterClientTable() {
 
     OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
     DASHBOARD_FILE.write_text(html_doc, encoding="utf-8")
-    print(f"Upgraded IG-themed Dashboard with Playbook Modal generated: {DASHBOARD_FILE.resolve()}")
+    print(f"Dashboard with ISO/CASS Glossary & Playbook generated: {DASHBOARD_FILE.resolve()}")
 
 
 if __name__ == "__main__":

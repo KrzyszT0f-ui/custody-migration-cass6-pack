@@ -1,12 +1,14 @@
 """
 Generates a self-contained HTML Management Information (MI) Dashboard
-for the Head of Financial Operations (output/migration_mi_dashboard.html).
-No external server or CDN dependencies required.
+with IG Group-inspired corporate styling, Dark/Light mode toggle,
+interactive drill-down tabs, and a deterministic CASS 6 Decision Playbook modal.
+Output: output/migration_mi_dashboard.html
 """
 
 from __future__ import annotations
 
 import html
+import json
 from pathlib import Path
 import pandas as pd
 
@@ -19,11 +21,17 @@ def fmt_gbp(val: float) -> str:
     return f"£{val:,.2f}"
 
 
+def esc(val: object) -> str:
+    return html.escape(str(val))
+
+
 def main() -> None:
-    # Load data & recon outputs
+    # Load all source datasets & recon outputs
+    client_ledger = pd.read_csv(DATA_DIR / "client_ledger.csv")
     internal_depot = pd.read_csv(DATA_DIR / "internal_depot.csv")
     legacy_mt535 = pd.read_csv(DATA_DIR / "legacy_custodian_mt535.csv")
     new_mt535 = pd.read_csv(DATA_DIR / "new_custodian_mt535.csv")
+    pending_mt537 = pd.read_csv(DATA_DIR / "pending_instructions_mt537.csv")
     market_prices = pd.read_csv(DATA_DIR / "market_prices_t1.csv")
 
     icrc_df = pd.read_csv(OUTPUT_DIR / "icrc_report.csv")
@@ -32,8 +40,9 @@ def main() -> None:
 
     as_of_date = str(internal_depot["as_of_date"].iloc[0])
 
-    # Valuation map (T-1 close * FX to GBP)
+    # Valuation lookup
     price_map = market_prices.set_index("isin")[["close_price_t1", "fx_to_gbp"]].to_dict("index")
+    fx_by_ccy = market_prices.drop_duplicates("currency").set_index("currency")["fx_to_gbp"].to_dict()
 
     def val_gbp(df: pd.DataFrame, unit_col: str) -> float:
         total = 0.0
@@ -42,6 +51,12 @@ def main() -> None:
             if p:
                 total += float(r[unit_col]) * float(p["close_price_t1"]) * float(p["fx_to_gbp"])
         return round(total, 2)
+
+    def unit_val_gbp(isin: str, units: float) -> float:
+        p = price_map.get(isin)
+        if not p:
+            return 0.0
+        return round(abs(units) * float(p["close_price_t1"]) * float(p["fx_to_gbp"]), 2)
 
     # KPI Calculations
     total_assets_gbp = val_gbp(internal_depot, "depot_units")
@@ -62,7 +77,7 @@ def main() -> None:
     shortfall_count = len(shortfall_df)
     total_shortfall_gbp = float(shortfall_df["funding_required_gbp"].sum()) if not shortfall_df.empty else 0.0
 
-    # Decommission Readiness Gates (Go / No-Go)
+    # Decommission Readiness Gates
     gates = [
         ("Zero ICRC Internal Record Breaks (CASS 6.6.11R)", icrc_break_count == 0, f"{icrc_break_count} open break(s)"),
         ("Zero Unexplained Shortfalls (CASS 6.6.54R)", shortfall_count == 0, f"{shortfall_count} shortfall(s) / {fmt_gbp(total_shortfall_gbp)}"),
@@ -73,7 +88,107 @@ def main() -> None:
     readiness_label = "GO FOR DECOMMISSION" if is_go else "NO-GO (BLOCKED)"
     readiness_class = "badge-go" if is_go else "badge-nogo"
 
-    # Owner breakdown summary
+    # Build deterministic Playbook data dictionary (passed safely as JSON to JS)
+    playbook_data: dict[str, dict] = {}
+
+    # --- TAB 1: EXECUTIVE OVERVIEW COMPONENTS ---
+    if icrc_breaks.empty:
+        icrc_banner_html = (
+            '<div class="icrc-box icrc-ok">'
+            '<strong>ICRC (CASS 6.6.11R): PASS</strong> - Client ledger reconciles 100% to internal omnibus depot.'
+            '</div>'
+        )
+    else:
+        items_list = []
+        for _, r in icrc_breaks.iterrows():
+            isin = str(r["isin"])
+            ticker = str(r["ticker"])
+            var_u = float(r["variance_units"])
+            c_tot = float(r["client_total_units"])
+            d_tot = float(r["depot_units"])
+            precautionary_gbp = unit_val_gbp(isin, var_u)
+            pb_key = f"ICRC-{isin}"
+
+            playbook_data[pb_key] = {
+                "title": f"ICRC Internal Record Break: {ticker} ({isin})",
+                "rule": "FCA CASS 6.6.11R / 6.6.14R / 6.6.54R",
+                "owner": "Finance Systems (Escalation: CASS Oversight / CF10a)",
+                "impact": f"Potential T+0 Precautionary Funding: {fmt_gbp(precautionary_gbp)} ({abs(var_u):,.0f} units at T-1 close)",
+                "summary": (
+                    f"Client sub-ledger shows {c_tot:,.0f} units while internal omnibus depot holds {d_tot:,.0f} units "
+                    f"(variance: {var_u:+,.0f}). External dual recon shows zero variance because New Custodian matches the depot ({d_tot:,.0f}). "
+                    "ICRC alone does not prove which internal ledger is wrong."
+                ),
+                "hypotheses": [
+                    f"Hypothesis A (Client Ledger Error): Duplicate client trade posting or missed reversal in client_ledger. True client entitlement is {d_tot:,.0f} units. Custodian holds {d_tot:,.0f}. Result: Zero shortfall, no T+0 cash required.",
+                    f"Hypothesis B (Depot / Settlement Gap): Clients genuinely bought {c_tot:,.0f} units, but {abs(var_u):,.0f} units failed to book into internal depot and were never settled at custodian. Result: Real custody shortfall of {fmt_gbp(precautionary_gbp)}."
+                ],
+                "steps": [
+                    "1. Finance Systems to run trade-to-ledger audit on affected client accounts before T+0 Treasury cut-off.",
+                    f"2. Conservative CASS 6.6.54R Rule: If root cause is not proven to be Hypothesis A before cut-off, instruct Treasury to segregate {fmt_gbp(precautionary_gbp)} of firm cash into Client Money bank account on T+0.",
+                    "3. Once resolved, post permanent ledger correction and release precautionary funding on T+1 recon sign-off."
+                ],
+            }
+
+            items_list.append(
+                f"<li>"
+                f"<span class='mono'><strong>{esc(ticker)}</strong> ({esc(isin)})</span>: "
+                f"Client Total = <strong>{c_tot:,.0f}</strong>, "
+                f"Internal Depot = <strong>{d_tot:,.0f}</strong>, "
+                f"Variance = <strong>{var_u:+,.0f} units</strong> "
+                f"(Owner: Finance Systems) "
+                f"<button class='btn-inline' onclick=\"drillDown('tab-icrc', '{esc(isin)}')\">Inspect Ledger &rarr;</button>"
+                f"<button class='btn-inline btn-playbook' onclick=\"openPlaybook('{esc(pb_key)}')\">Playbook &amp; T+0 Rule</button>"
+                f"</li>"
+            )
+
+        icrc_banner_html = f"""
+        <div class="icrc-box icrc-fail">
+            <div class="icrc-header">
+                <strong>ICRC ALERT (CASS 6.6.11R / 6.6.14R): {icrc_break_count} Internal Record Break Detected</strong>
+            </div>
+            <ul>{"".join(items_list)}</ul>
+        </div>
+        """
+
+    # Gates HTML
+    gates_html = "".join(
+        f"""
+        <div class="gate-row">
+            <span class="gate-pill {'gate-pass' if passed else 'gate-fail'}">{'PASS' if passed else 'FAIL'}</span>
+            <span class="gate-title">{esc(title)}</span>
+            <span class="gate-detail">{esc(detail)}</span>
+        </div>
+        """
+        for title, passed, detail in gates
+    )
+
+    # Shortfall Table Rows
+    if shortfall_df.empty:
+        shortfall_rows_html = '<tr><td colspan="7" class="muted">No T+0 firm cash funding required today.</td></tr>'
+    else:
+        shortfall_rows_html = "".join(
+            f"""
+            <tr>
+                <td class="mono"><strong>{esc(r['break_id'])}</strong></td>
+                <td>
+                    <strong>{esc(r['ticker'])}</strong>
+                    <br><span class="muted small mono">{esc(r['isin'])}</span>
+                </td>
+                <td>{esc(r['market'])}</td>
+                <td class="num mono">-{float(r['shortfall_units']):,.0f}</td>
+                <td class="num mono">{float(r['close_price_t1']):,.2f} {esc(r['currency'])}</td>
+                <td class="num mono"><strong>{fmt_gbp(float(r['funding_required_gbp']))}</strong></td>
+                <td>
+                    <span class="pill pill-red">{esc(r['funding_deadline'])}</span>
+                    <button class="btn-xs" style="margin-left:6px;" onclick="drillDown('tab-dual', '{esc(r['isin'])}')">Inspect</button>
+                </td>
+            </tr>
+            """
+            for _, r in shortfall_df.iterrows()
+        )
+
+    # Owner cards
     owners = ["Broker", "Operations", "Finance Systems"]
     owner_cards_html = ""
     for owner in owners:
@@ -83,7 +198,7 @@ def main() -> None:
         perm_fix = int(sub["permanent_fix_required"].sum()) if not sub.empty else 0
         owner_cards_html += f"""
         <div class="owner-card">
-            <div class="owner-name">{html.escape(owner)}</div>
+            <div class="owner-name">{esc(owner)}</div>
             <div class="owner-stats">
                 <span><strong>{cnt}</strong> breaks</span>
                 <span>Max age: <strong>{max_age}d</strong></span>
@@ -92,56 +207,7 @@ def main() -> None:
         </div>
         """
 
-    # Gates HTML
-    gates_html = ""
-    for title, passed, detail in gates:
-        icon = "PASS" if passed else "FAIL"
-        cls = "gate-pass" if passed else "gate-fail"
-        gates_html += f"""
-        <div class="gate-row">
-            <span class="gate-pill {cls}">{icon}</span>
-            <span class="gate-title">{html.escape(title)}</span>
-            <span class="gate-detail">{html.escape(detail)}</span>
-        </div>
-        """
-
-    # Shortfall T+0 Table Rows
-    shortfall_rows_html = ""
-    if shortfall_df.empty:
-        shortfall_rows_html = '<tr><td colspan="7" class="muted">No T+0 firm cash funding required today.</td></tr>'
-    else:
-        for _, r in shortfall_df.iterrows():
-            shortfall_rows_html += f"""
-            <tr>
-                <td><strong>{html.escape(str(r['break_id']))}</strong></td>
-                <td>{html.escape(str(r['ticker']))} <span class="muted">({html.escape(str(r['isin']))})</span></td>
-                <td>{html.escape(str(r['market']))}</td>
-                <td class="num">-{float(r['shortfall_units']):,.0f}</td>
-                <td class="num">{float(r['close_price_t1']):,.2f} {html.escape(str(r['currency']))}</td>
-                <td class="num"><strong>{fmt_gbp(float(r['funding_required_gbp']))}</strong></td>
-                <td><span class="pill pill-red">{html.escape(str(r['funding_deadline']))}</span></td>
-            </tr>
-            """
-
-    # ICRC Break Banner
-    icrc_html = ""
-    if icrc_breaks.empty:
-        icrc_html = '<div class="icrc-box icrc-ok"><strong>ICRC (CASS 6.6.11R): PASS</strong> - Client ledger reconciles 100% to internal omnibus depot.</div>'
-    else:
-        items = "".join(
-            f"<li><strong>{html.escape(str(r['ticker']))} ({html.escape(str(r['isin']))})</strong>: "
-            f"Client Total = {float(r['client_total_units']):,.0f}, Internal Depot = {float(r['depot_units']):,.0f}, "
-            f"Variance = <strong>{float(r['variance_units']):+,.0f} units</strong> (Owner: Finance Systems)</li>"
-            for _, r in icrc_breaks.iterrows()
-        )
-        icrc_html = f"""
-        <div class="icrc-box icrc-fail">
-            <strong>ICRC ALERT (CASS 6.6.11R / 6.6.14R): {icrc_break_count} Internal Record Break Detected</strong>
-            <ul>{items}</ul>
-        </div>
-        """
-
-    # Break Log Table Rows
+    # Break Log Table Rows + Playbook entries for each break
     cat_styles = {
         "UNEXPLAINED_SHORTFALL": "pill-red",
         "SSI_PSET_ERROR": "pill-amber",
@@ -152,377 +218,1120 @@ def main() -> None:
 
     break_rows_html = ""
     for _, r in break_log_df.sort_values(["age_days", "break_id"], ascending=[False, True]).iterrows():
+        bid = str(r["break_id"])
+        isin = str(r["isin"])
+        ticker = str(r["ticker"])
         cat = str(r["category"])
+        age = int(r["age_days"])
+        exp_gbp = float(r["gbp_exposure"])
         pill_cls = cat_styles.get(cat, "pill-gray")
         perm_txt = "Yes" if bool(r["permanent_fix_required"]) else "No"
-        age = int(r["age_days"])
         age_cls = "age-high" if age >= 5 else ("age-med" if age >= 3 else "age-low")
 
+        # Populate deterministic playbook per category
+        if cat == "UNEXPLAINED_SHORTFALL":
+            playbook_data[bid] = {
+                "title": f"{bid}: Unexplained Custody Shortfall - {ticker} ({isin})",
+                "rule": "FCA CASS 6.6.54R (Mandatory T+0 Firm Cash Cover)",
+                "owner": "Broker & Treasury",
+                "impact": f"Mandatory T+0 Funding: {fmt_gbp(exp_gbp)} (No discretion to defer)",
+                "summary": str(r["details"]),
+                "hypotheses": [
+                    "Partial FOP migration settled short at New Custodian without a corresponding open MT537 instruction.",
+                    "Unbooked corporate action, stock loan/recall mismatch, or failed market settlement not reflected in internal depot."
+                ],
+                "steps": [
+                    f"1. Trigger immediate T+0 transfer of {fmt_gbp(exp_gbp)} firm cash to Client Money bank account.",
+                    "2. Broker to request full transaction audit trail (MT536) from both Legacy and New Custodian.",
+                    "3. Keep shortfall funded until physical units are restored and verified on next-day MT535."
+                ],
+            }
+        elif cat == "CA_ISIN_MISMATCH":
+            playbook_data[bid] = {
+                "title": f"{bid}: Corporate Action ISIN Mapping Gap - {ticker}",
+                "rule": "FCA CASS 6.6.37R (Reference Data & CA Processing)",
+                "owner": "Finance Systems & Corporate Actions",
+                "impact": f"Economic GBP Diff: {fmt_gbp(exp_gbp)} (No T+0 funding, but high client trading risk)",
+                "summary": str(r["details"]),
+                "hypotheses": [
+                    "New Custodian processed the 10:1 reverse split and booked the new ISIN, while internal security master still maps client holdings to the old ISIN.",
+                    "Production Risk: Reverse splits frequently generate fractional share entitlements (cash-in-lieu) that must be reconciled separately under CASS 7."
+                ],
+                "steps": [
+                    "1. Verify official CA notification (MT564/MT566) rather than relying solely on ticker/market matching.",
+                    "2. Confirm whether client selling is temporarily restricted on the old ISIN to prevent short-sale settlement fails.",
+                    "3. Finance Systems to execute permanent ISIN conversion and ratio update in internal depot and client sub-ledger."
+                ],
+            }
+        elif cat == "FOP_IN_TRANSIT":
+            playbook_data[bid] = {
+                "title": f"{bid}: FOP Migration In-Transit - {ticker} ({isin})",
+                "rule": "FCA CASS 6.6.37R / CASS 6.6.54R Escalation Threshold",
+                "owner": "Operations (Settlements)",
+                "impact": f"Value in transit: {fmt_gbp(exp_gbp)} | Current Age: {age} day(s)",
+                "summary": str(r["details"]),
+                "hypotheses": [
+                    "Normal CSD settlement lag during cross-border FOP transfer (CREST/DTC/Euroclear).",
+                    "Escalation Risk: If instruction remains PEND past T+3 (UK/US) or T+5 (EU) without matched CSD confirmation, it can no longer be treated as routine transit."
+                ],
+                "steps": [
+                    "1. Confirm matching status at CSD level with both Legacy and New Custodian.",
+                    "2. Escalation Gate: If unresolved past T+5 or counterparty denies receipt, reclassify as Unexplained Shortfall.",
+                    "3. CASS Oversight Officer (CF10a) signs off on mandatory T+0 firm cash cover if transit status breaks."
+                ],
+            }
+        elif cat == "SSI_PSET_ERROR":
+            playbook_data[bid] = {
+                "title": f"{bid}: SSI / PSET Rejection - {ticker} ({isin})",
+                "rule": "FCA CASS 6.6.37R (Decommission Blocker)",
+                "owner": "Broker & Static Data",
+                "impact": f"Stranded Value at Legacy: {fmt_gbp(exp_gbp)} | Zero unit shortfall (held safely at Legacy)",
+                "summary": str(r["details"]),
+                "hypotheses": [
+                    "Place of Settlement (PSET) or receiving agent BIC mismatch between Legacy and New Custodian instructions.",
+                    "No client asset shortfall exists because units remain segregated at Legacy, but Legacy account cannot be closed."
+                ],
+                "steps": [
+                    "1. Cancel rejected FOP instruction (MT542/MT540) to clear queue.",
+                    "2. Align PSET/SSI static data with New Custodian sub-custodian matrix.",
+                    "3. Re-instruct FOP transfer and monitor MT548 for MACH/SETT status."
+                ],
+            }
+        else:  # RESIDUAL_INCOME
+            playbook_data[bid] = {
+                "title": f"{bid}: Residual Dividend Cash Tail - {ticker} ({isin})",
+                "rule": "FCA CASS 6 / CASS 7 Boundary (Account Closure Gate)",
+                "owner": "Operations (Income & Cash)",
+                "impact": f"Residual Cash at Legacy: {fmt_gbp(exp_gbp)} | Age: {age} day(s) | Blocks Decommission",
+                "summary": str(r["details"]),
+                "hypotheses": [
+                    "Ex-date occurred prior to FOP migration; dividend paid onto Legacy Custodian cash account after stock moved to New Custodian.",
+                    "Production Note: Sourced from MT940/MT566 cash statements under CASS 7 Client Money rules, not MT535."
+                ],
+                "steps": [
+                    "1. Reconcile dividend entitlement against record-date client holdings.",
+                    "2. Sweep residual cash from Legacy Custodian to firm Client Money bank account (CASS 7).",
+                    "3. Confirm zero balance on Legacy cash and stock accounts to pass Decommission Gate #4."
+                ],
+            }
+
+        # Choose most relevant target tab for drill-down
+        if cat in ("FOP_IN_TRANSIT", "SSI_PSET_ERROR"):
+            target_tab = "tab-mt537"
+            target_query = isin
+        elif cat == "CA_ISIN_MISMATCH":
+            target_tab = "tab-dual"
+            target_query = ticker
+        else:
+            target_tab = "tab-dual"
+            target_query = isin
+
         break_rows_html += f"""
-        <tr data-owner="{html.escape(str(r['owner']))}" data-category="{html.escape(cat)}">
-            <td><strong>{html.escape(str(r['break_id']))}</strong></td>
-            <td>{html.escape(str(r['ticker']))}<br><span class="muted small">{html.escape(str(r['isin']))}</span></td>
-            <td><span class="pill {pill_cls}">{html.escape(cat)}</span></td>
-            <td class="num">{float(r['unit_diff']):+,.0f}</td>
-            <td class="num">{fmt_gbp(float(r['gbp_exposure']))}</td>
+        <tr data-owner="{esc(r['owner'])}" data-category="{esc(cat)}">
+            <td class="mono"><strong>{esc(bid)}</strong></td>
+            <td><strong>{esc(ticker)}</strong><br><span class="muted small mono">{esc(isin)}</span></td>
+            <td><span class="pill {pill_cls}">{esc(cat)}</span></td>
+            <td class="num mono">{float(r['unit_diff']):+,.0f}</td>
+            <td class="num mono">{fmt_gbp(exp_gbp)}</td>
             <td class="num"><span class="age-badge {age_cls}">{age}d</span></td>
-            <td>{html.escape(str(r['owner']))}</td>
+            <td>{esc(r['owner'])}</td>
             <td>{perm_txt}</td>
-            <td><span class="status-text">{html.escape(str(r['status']))}</span></td>
-            <td class="small">{html.escape(str(r['details']))}</td>
+            <td><span class="status-text">{esc(r['status'])}</span></td>
+            <td class="small">{esc(r['details'])}</td>
+            <td style="white-space:nowrap;">
+                <button class="btn-xs" onclick="drillDown('{target_tab}', '{esc(target_query)}')">Inspect</button>
+                <button class="btn-xs btn-playbook" style="margin-left:4px;" onclick="openPlaybook('{esc(bid)}')">Playbook</button>
+            </td>
         </tr>
         """
 
-    html_doc = f"""<!DOCTYPE html>
-<html lang="en">
+    # --- TAB 2: ICRC & CLIENT LEDGER ---
+    icrc_rows_html = ""
+    for _, r in icrc_df.iterrows():
+        is_brk = str(r["status"]) == "BREAK"
+        row_cls = "row-highlight-red" if is_brk else ""
+        pill = '<span class="pill pill-red">BREAK</span>' if is_brk else '<span class="pill pill-green">PASS</span>'
+        icrc_rows_html += f"""
+        <tr class="{row_cls}" data-search="{esc(r['isin'])} {esc(r['ticker'])} {esc(r['status'])}">
+            <td class="mono">{esc(r['isin'])}</td>
+            <td><strong>{esc(r['ticker'])}</strong></td>
+            <td>{esc(r['market'])}</td>
+            <td class="num mono">{float(r['client_total_units']):,.0f}</td>
+            <td class="num mono">{float(r['depot_units']):,.0f}</td>
+            <td class="num mono"><strong>{float(r['variance_units']):+,.0f}</strong></td>
+            <td>{pill}</td>
+            <td><button class="btn-xs" onclick="filterClientByIsin('{esc(r['isin'])}')">Show Clients</button></td>
+        </tr>
+        """
+
+    client_rows_html = ""
+    for _, r in client_ledger.iterrows():
+        client_rows_html += f"""
+        <tr data-isin="{esc(r['isin'])}" data-client="{esc(r['client_id'])}" data-ticker="{esc(r['ticker'])}" data-units="{float(r['units'])}">
+            <td class="mono">{esc(r['client_id'])}</td>
+            <td class="mono">{esc(r['isin'])}</td>
+            <td><strong>{esc(r['ticker'])}</strong></td>
+            <td>{esc(r['market'])}</td>
+            <td>{esc(r['currency'])}</td>
+            <td class="num mono">{float(r['units']):,.0f}</td>
+            <td class="mono small muted">{esc(r['as_of_date'])}</td>
+        </tr>
+        """
+
+    # --- TAB 3: DEPOT VS CUSTODIANS (DUAL RECON SOURCE) ---
+    leg_agg = legacy_sec.groupby("isin", as_index=False)["units"].sum().rename(columns={"units": "legacy_units"})
+    new_agg = new_sec.groupby("isin", as_index=False).agg(
+        new_units=("units", "sum"),
+        new_ticker=("ticker", "first"),
+        new_market=("market", "first"),
+        new_ccy=("currency", "first"),
+    )
+
+    dual_df = (
+        internal_depot[["isin", "ticker", "market", "currency", "depot_units"]]
+        .merge(leg_agg, on="isin", how="outer")
+        .merge(new_agg, on="isin", how="outer")
+    )
+    dual_df["ticker"] = dual_df["ticker"].fillna(dual_df["new_ticker"])
+    dual_df["market"] = dual_df["market"].fillna(dual_df["new_market"])
+    dual_df["currency"] = dual_df["currency"].fillna(dual_df["new_ccy"])
+    dual_df["depot_units"] = dual_df["depot_units"].fillna(0.0)
+    dual_df["legacy_units"] = dual_df["legacy_units"].fillna(0.0)
+    dual_df["new_units"] = dual_df["new_units"].fillna(0.0)
+    dual_df["cust_total"] = dual_df["legacy_units"] + dual_df["new_units"]
+    dual_df["diff"] = dual_df["cust_total"] - dual_df["depot_units"]
+    dual_df = dual_df.sort_values(["ticker", "isin"]).reset_index(drop=True)
+
+    dual_rows_html = ""
+    for _, r in dual_df.iterrows():
+        p = price_map.get(r["isin"], {"close_price_t1": 0.0, "fx_to_gbp": 1.0})
+        unit_basis = r["depot_units"] if r["depot_units"] > 0 else r["cust_total"]
+        gbp_val = round(float(unit_basis) * float(p["close_price_t1"]) * float(p["fx_to_gbp"]), 2)
+        has_diff = abs(float(r["diff"])) > 1e-6
+        row_cls = "row-highlight-amber" if has_diff else ""
+        dual_rows_html += f"""
+        <tr class="{row_cls}" data-search="{esc(r['isin'])} {esc(r['ticker'])} {esc(r['market'])}">
+            <td class="mono">{esc(r['isin'])}</td>
+            <td><strong>{esc(r['ticker'])}</strong></td>
+            <td>{esc(r['market'])}</td>
+            <td class="num mono">{float(r['depot_units']):,.0f}</td>
+            <td class="num mono">{float(r['legacy_units']):,.0f}</td>
+            <td class="num mono">{float(r['new_units']):,.0f}</td>
+            <td class="num mono">{float(r['cust_total']):,.0f}</td>
+            <td class="num mono"><strong>{float(r['diff']):+,.0f}</strong></td>
+            <td class="num mono">{float(p['close_price_t1']):,.2f} {esc(r['currency'])}</td>
+            <td class="num mono">{fmt_gbp(gbp_val)}</td>
+        </tr>
+        """
+
+    tails_rows_html = ""
+    for _, r in legacy_tails.iterrows():
+        ccy = str(r["currency"])
+        gbp_amt = round(float(r["cash_amount"]) * float(fx_by_ccy.get(ccy, 1.0)), 2)
+        tails_rows_html += f"""
+        <tr data-search="{esc(r['isin'])} {esc(r['ticker'])}">
+            <td class="mono">{esc(r['account_id'])}</td>
+            <td class="mono">{esc(r['isin'])}</td>
+            <td><strong>{esc(r['ticker'])}</strong></td>
+            <td>{esc(r['market'])}</td>
+            <td class="num mono">{float(r['cash_amount']):,.2f} {esc(ccy)}</td>
+            <td class="num mono"><strong>{fmt_gbp(gbp_amt)}</strong></td>
+            <td class="mono small">{esc(r['first_detected_date'])}</td>
+            <td class="small">{esc(r['narrative'])}</td>
+        </tr>
+        """
+
+    # --- TAB 4: PENDING INSTRUCTIONS (MT537 / MT548) ---
+    status_pill_map = {
+        "PEND": "pill-blue",
+        "REJT": "pill-amber",
+        "MACH": "pill-green",
+    }
+    mt537_rows_html = ""
+    for _, r in pending_mt537.iterrows():
+        st = str(r["mt548_status"])
+        st_cls = status_pill_map.get(st, "pill-gray")
+        mt537_rows_html += f"""
+        <tr data-search="{esc(r['isin'])} {esc(r['ticker'])} {esc(r['instruction_ref'])} {esc(st)}">
+            <td class="mono"><strong>{esc(r['instruction_ref'])}</strong></td>
+            <td>{esc(r['instruction_type'])}</td>
+            <td class="mono">{esc(r['isin'])}</td>
+            <td><strong>{esc(r['ticker'])}</strong></td>
+            <td>{esc(r['market'])}</td>
+            <td class="num mono">{float(r['units']):,.0f}</td>
+            <td class="mono small">{esc(r['instruction_date'])}</td>
+            <td class="mono small">{esc(r['intended_settlement_date'])}</td>
+            <td><span class="pill {st_cls}">{esc(st)}</span></td>
+            <td class="mono small">{esc(r['mt548_reason'])}</td>
+        </tr>
+        """
+
+    playbook_json = json.dumps(playbook_data).replace("</", "<\\/")
+
+    html_template = """<!DOCTYPE html>
+<html lang="en" data-theme="light">
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>CASS 6 Custody Migration MI Dashboard</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
 <style>
-    :root {{
-        --bg: #f4f6f9;
-        --card: #ffffff;
-        --text: #1e293b;
-        --muted: #64748b;
-        --border: #e2e8f0;
-        --navy: #0f172a;
-        --red: #dc2626;
-        --red-bg: #fef2f2;
-        --amber: #d97706;
-        --amber-bg: #fffbeb;
-        --green: #16a34a;
-        --green-bg: #f0fdf4;
-        --blue: #2563eb;
-        --blue-bg: #eff6ff;
-        --purple: #7c3aed;
-        --purple-bg: #f5f3ff;
-    }}
-    * {{ box-sizing: border-box; }}
-    body {{
+    :root {
+        --ig-red: #E01B1C;
+        --ig-red-hover: #B91516;
+        --bg: #F4F4F6;
+        --card: #FFFFFF;
+        --card-subtle: #F9F9FB;
+        --header-bg: #111113;
+        --header-text: #FFFFFF;
+        --text: #141416;
+        --muted: #5F6368;
+        --border: #E2E4E9;
+        --row-hover: #F7F7F9;
+
+        --red: #D91A1B;
+        --red-bg: #FEF2F2;
+        --red-border: #FECACA;
+        --amber: #B45309;
+        --amber-bg: #FFFBEB;
+        --green: #15803D;
+        --green-bg: #F0FDF4;
+        --green-border: #BBF7D0;
+        --blue: #1D4ED8;
+        --blue-bg: #EFF6FF;
+        --purple: #6D28D9;
+        --purple-bg: #F5F3FF;
+        --gray-pill-bg: #ECEEF2;
+        --gray-pill-txt: #3F444E;
+        --hl-red: rgba(224, 27, 28, 0.06);
+        --hl-amber: rgba(217, 119, 6, 0.06);
+        --modal-backdrop: rgba(15, 15, 18, 0.65);
+    }
+
+    [data-theme="dark"] {
+        --ig-red: #EE2425;
+        --ig-red-hover: #FF3B3C;
+        --bg: #0B0B0D;
+        --card: #151518;
+        --card-subtle: #1C1C21;
+        --header-bg: #0F0F12;
+        --header-text: #F8F9FA;
+        --text: #F1F3F5;
+        --muted: #9AA0A6;
+        --border: #27272E;
+        --row-hover: #1E1E24;
+
+        --red: #FF5A5B;
+        --red-bg: rgba(238, 36, 37, 0.14);
+        --red-border: rgba(238, 36, 37, 0.35);
+        --amber: #FBBF24;
+        --amber-bg: rgba(251, 191, 36, 0.14);
+        --green: #4ADE80;
+        --green-bg: rgba(74, 222, 128, 0.12);
+        --green-border: rgba(74, 222, 128, 0.3);
+        --blue: #60A5FA;
+        --blue-bg: rgba(96, 165, 250, 0.14);
+        --purple: #A78BFA;
+        --purple-bg: rgba(167, 139, 250, 0.14);
+        --gray-pill-bg: #27272E;
+        --gray-pill-txt: #D1D5DB;
+        --hl-red: rgba(238, 36, 37, 0.12);
+        --hl-amber: rgba(251, 191, 36, 0.10);
+        --modal-backdrop: rgba(0, 0, 0, 0.78);
+    }
+
+    * { box-sizing: border-box; }
+    body {
         margin: 0;
-        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+        font-family: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
         background: var(--bg);
         color: var(--text);
         line-height: 1.45;
-    }}
-    .container {{ max-width: 1320px; margin: 0 auto; padding: 24px; }}
-    header {{
+        transition: background 0.2s ease, color 0.2s ease;
+    }
+    .mono { font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+    .container { max-width: 1380px; margin: 0 auto; padding: 20px 24px 36px; }
+
+    header {
         display: flex;
         justify-content: space-between;
         align-items: center;
         flex-wrap: wrap;
         gap: 16px;
-        background: var(--navy);
-        color: #fff;
-        padding: 20px 28px;
+        background: var(--header-bg);
+        color: var(--header-text);
+        padding: 18px 26px;
         border-radius: 10px;
-        margin-bottom: 20px;
-    }}
-    header h1 {{ margin: 0; font-size: 20px; font-weight: 600; }}
-    header .sub {{ color: #94a3b8; font-size: 13px; margin-top: 4px; }}
-    .badge-go, .badge-nogo {{
-        padding: 8px 16px;
+        border-top: 4px solid var(--ig-red);
+        border-bottom: 1px solid var(--border);
+        margin-bottom: 18px;
+    }
+    .brand-title { display: flex; align-items: center; gap: 12px; }
+    .brand-mark { width: 10px; height: 28px; background: var(--ig-red); border-radius: 2px; flex-shrink: 0; }
+    header h1 { margin: 0; font-size: 19px; font-weight: 700; letter-spacing: -0.2px; }
+    header .sub { color: #9AA0A6; font-size: 12.5px; margin-top: 3px; }
+    .header-actions { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+
+    .badge-go, .badge-nogo {
+        padding: 7px 14px;
         border-radius: 6px;
         font-weight: 700;
-        font-size: 13px;
+        font-size: 12px;
         letter-spacing: 0.4px;
-    }}
-    .badge-go {{ background: var(--green); color: #fff; }}
-    .badge-nogo {{ background: var(--red); color: #fff; }}
+        text-transform: uppercase;
+    }
+    .badge-go { background: #16A34A; color: #FFFFFF; }
+    .badge-nogo { background: var(--ig-red); color: #FFFFFF; }
 
-    .kpi-grid {{
+    .theme-btn {
+        background: transparent;
+        color: #E5E7EB;
+        border: 1px solid #3F3F46;
+        padding: 7px 12px;
+        border-radius: 6px;
+        font-size: 12px;
+        font-weight: 600;
+        cursor: pointer;
+        font-family: inherit;
+    }
+    .theme-btn:hover { border-color: var(--ig-red); background: rgba(255,255,255,0.06); }
+
+    .tabs {
+        display: flex;
+        gap: 8px;
+        flex-wrap: wrap;
+        border-bottom: 1px solid var(--border);
+        margin-bottom: 20px;
+        padding-bottom: 2px;
+    }
+    .tab-btn {
+        background: transparent;
+        border: none;
+        border-bottom: 3px solid transparent;
+        color: var(--muted);
+        padding: 10px 16px;
+        font-size: 13px;
+        font-weight: 600;
+        cursor: pointer;
+        font-family: inherit;
+    }
+    .tab-btn:hover { color: var(--text); }
+    .tab-btn.active { color: var(--text); border-bottom-color: var(--ig-red); }
+    .tab-count {
+        background: var(--card-subtle);
+        border: 1px solid var(--border);
+        color: var(--muted);
+        font-size: 11px;
+        padding: 1px 6px;
+        border-radius: 10px;
+        margin-left: 6px;
+    }
+    .tab-pane { display: none; }
+    .tab-pane.active { display: block; }
+
+    .kpi-grid {
         display: grid;
         grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
         gap: 16px;
-        margin-bottom: 20px;
-    }}
-    .kpi-card {{
+        margin-bottom: 18px;
+    }
+    .kpi-card {
         background: var(--card);
         border: 1px solid var(--border);
         border-radius: 10px;
         padding: 18px 20px;
-    }}
-    .kpi-label {{ font-size: 12px; text-transform: uppercase; color: var(--muted); font-weight: 600; letter-spacing: 0.4px; }}
-    .kpi-value {{ font-size: 26px; font-weight: 700; margin: 6px 0 4px; color: var(--navy); }}
-    .kpi-value.danger {{ color: var(--red); }}
-    .kpi-sub {{ font-size: 12px; color: var(--muted); }}
+    }
+    .kpi-label { font-size: 11.5px; text-transform: uppercase; color: var(--muted); font-weight: 700; letter-spacing: 0.4px; }
+    .kpi-value { font-size: 26px; font-weight: 800; margin: 6px 0 4px; color: var(--text); letter-spacing: -0.5px; }
+    .kpi-value.danger { color: var(--ig-red); }
+    .kpi-sub { font-size: 12px; color: var(--muted); }
 
-    .icrc-box {{
-        padding: 14px 18px;
-        border-radius: 8px;
-        margin-bottom: 20px;
-        font-size: 13px;
-    }}
-    .icrc-fail {{ background: var(--red-bg); border: 1px solid #fecaca; color: #991b1b; }}
-    .icrc-ok {{ background: var(--green-bg); border: 1px solid #bbf7d0; color: #166534; }}
-    .icrc-box ul {{ margin: 6px 0 0 18px; padding: 0; }}
+    .icrc-box { padding: 14px 18px; border-radius: 8px; margin-bottom: 18px; font-size: 13px; }
+    .icrc-fail { background: var(--red-bg); border: 1px solid var(--red-border); color: var(--red); }
+    .icrc-ok { background: var(--green-bg); border: 1px solid var(--green-border); color: var(--green); }
+    .icrc-box ul { margin: 8px 0 0 18px; padding: 0; }
+    .icrc-box li { margin-bottom: 6px; }
 
-    .two-col {{
-        display: grid;
-        grid-template-columns: 1fr 1.2fr;
-        gap: 20px;
-        margin-bottom: 20px;
-    }}
-    @media (max-width: 960px) {{ .two-col {{ grid-template-columns: 1fr; }} }}
+    .two-col { display: grid; grid-template-columns: 1fr 1.25fr; gap: 18px; margin-bottom: 18px; }
+    @media (max-width: 980px) { .two-col { grid-template-columns: 1fr; } }
 
-    .panel {{
+    .panel {
         background: var(--card);
         border: 1px solid var(--border);
         border-radius: 10px;
         padding: 20px;
-        margin-bottom: 20px;
-    }}
-    .panel h2 {{
+        margin-bottom: 18px;
+        overflow-x: auto;
+    }
+    .panel h2 {
         margin: 0 0 14px;
         font-size: 15px;
-        font-weight: 600;
-        color: var(--navy);
+        font-weight: 700;
+        color: var(--text);
         display: flex;
         justify-content: space-between;
         align-items: center;
-    }}
-
-    .gate-row {{
-        display: flex;
-        align-items: center;
-        gap: 10px;
-        padding: 9px 0;
-        border-bottom: 1px solid var(--border);
-        font-size: 13px;
-    }}
-    .gate-row:last-child {{ border-bottom: none; }}
-    .gate-pill {{
-        font-size: 11px;
-        font-weight: 700;
-        padding: 2px 8px;
-        border-radius: 4px;
-        min-width: 46px;
-        text-align: center;
-    }}
-    .gate-pass {{ background: var(--green-bg); color: var(--green); border: 1px solid #bbf7d0; }}
-    .gate-fail {{ background: var(--red-bg); color: var(--red); border: 1px solid #fecaca; }}
-    .gate-title {{ flex: 1; font-weight: 500; }}
-    .gate-detail {{ color: var(--muted); font-size: 12px; }}
-
-    .owner-grid {{
-        display: grid;
-        grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
-        gap: 12px;
-        margin-bottom: 16px;
-    }}
-    .owner-card {{
-        background: #f8fafc;
-        border: 1px solid var(--border);
-        border-radius: 8px;
-        padding: 12px 14px;
-    }}
-    .owner-name {{ font-weight: 600; font-size: 13px; color: var(--navy); margin-bottom: 6px; }}
-    .owner-stats {{ display: flex; justify-content: space-between; font-size: 12px; color: var(--muted); }}
-
-    .filters {{
-        display: flex;
-        gap: 10px;
         flex-wrap: wrap;
-        margin-bottom: 14px;
-    }}
-    .filters select {{
-        padding: 6px 10px;
+        gap: 8px;
+    }
+
+    .gate-row { display: flex; align-items: center; gap: 10px; padding: 10px 0; border-bottom: 1px solid var(--border); font-size: 13px; }
+    .gate-row:last-child { border-bottom: none; }
+    .gate-pill { font-size: 10.5px; font-weight: 700; padding: 2px 8px; border-radius: 4px; min-width: 48px; text-align: center; }
+    .gate-pass { background: var(--green-bg); color: var(--green); border: 1px solid var(--green-border); }
+    .gate-fail { background: var(--red-bg); color: var(--red); border: 1px solid var(--red-border); }
+    .gate-title { flex: 1; font-weight: 500; }
+    .gate-detail { color: var(--muted); font-size: 12px; }
+
+    .owner-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 12px; margin-bottom: 16px; }
+    .owner-card { background: var(--card-subtle); border: 1px solid var(--border); border-radius: 8px; padding: 12px 14px; }
+    .owner-name { font-weight: 700; font-size: 13px; color: var(--text); margin-bottom: 6px; }
+    .owner-stats { display: flex; justify-content: space-between; font-size: 12px; color: var(--muted); }
+
+    .filters { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; margin-bottom: 14px; }
+    .filters select, .filters input {
+        padding: 7px 11px;
         border: 1px solid var(--border);
         border-radius: 6px;
         font-size: 13px;
-        background: #fff;
+        background: var(--card-subtle);
         color: var(--text);
-    }}
+        font-family: inherit;
+    }
+    .filters input { min-width: 240px; }
+    .filters input:focus, .filters select:focus { outline: 2px solid var(--ig-red); border-color: transparent; }
 
-    table {{ width: 100%; border-collapse: collapse; font-size: 13px; }}
-    th {{
+    .btn-xs, .btn-inline {
+        background: var(--card-subtle);
+        color: var(--text);
+        border: 1px solid var(--border);
+        padding: 3px 9px;
+        border-radius: 5px;
+        font-size: 11.5px;
+        font-weight: 600;
+        cursor: pointer;
+        font-family: inherit;
+        white-space: nowrap;
+        transition: all 0.15s;
+    }
+    .btn-xs:hover, .btn-inline:hover { background: var(--ig-red); border-color: var(--ig-red); color: #FFFFFF; }
+    .btn-inline { margin-left: 8px; }
+    .btn-playbook { border-color: var(--ig-red); color: var(--ig-red); }
+    .btn-playbook:hover { background: var(--ig-red); color: #FFFFFF; }
+
+    table { width: 100%; border-collapse: collapse; font-size: 13px; }
+    th {
         text-align: left;
         padding: 10px 8px;
         border-bottom: 2px solid var(--border);
         font-size: 11px;
         text-transform: uppercase;
         color: var(--muted);
-        letter-spacing: 0.3px;
-    }}
-    td {{ padding: 10px 8px; border-bottom: 1px solid var(--border); vertical-align: top; }}
-    tr:hover td {{ background: #f8fafc; }}
-    .num {{ text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }}
-    .muted {{ color: var(--muted); }}
-    .small {{ font-size: 12px; }}
-
-    .pill {{
-        display: inline-block;
-        padding: 2px 8px;
-        border-radius: 4px;
-        font-size: 11px;
-        font-weight: 600;
+        letter-spacing: 0.35px;
         white-space: nowrap;
-    }}
-    .pill-red {{ background: var(--red-bg); color: var(--red); }}
-    .pill-amber {{ background: var(--amber-bg); color: var(--amber); }}
-    .pill-blue {{ background: var(--blue-bg); color: var(--blue); }}
-    .pill-purple {{ background: var(--purple-bg); color: var(--purple); }}
-    .pill-gray {{ background: #f1f5f9; color: #475569; }}
+    }
+    td { padding: 10px 8px; border-bottom: 1px solid var(--border); vertical-align: top; }
+    tr:hover td { background: var(--row-hover); }
+    .row-highlight-red td { background: var(--hl-red); }
+    .row-highlight-amber td { background: var(--hl-amber); }
+    .num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+    .muted { color: var(--muted); }
+    .small { font-size: 12px; }
 
-    .age-badge {{
-        display: inline-block;
-        padding: 2px 7px;
+    .pill { display: inline-block; padding: 2px 8px; border-radius: 4px; font-size: 11px; font-weight: 700; white-space: nowrap; }
+    .pill-red { background: var(--red-bg); color: var(--red); }
+    .pill-amber { background: var(--amber-bg); color: var(--amber); }
+    .pill-green { background: var(--green-bg); color: var(--green); }
+    .pill-blue { background: var(--blue-bg); color: var(--blue); }
+    .pill-purple { background: var(--purple-bg); color: var(--purple); }
+    .pill-gray { background: var(--gray-pill-bg); color: var(--gray-pill-txt); }
+
+    .age-badge { display: inline-block; padding: 2px 7px; border-radius: 10px; font-size: 11px; font-weight: 700; }
+    .age-high { background: var(--red-bg); color: var(--red); }
+    .age-med { background: var(--amber-bg); color: var(--amber); }
+    .age-low { background: var(--gray-pill-bg); color: var(--gray-pill-txt); }
+    .status-text { font-size: 11px; font-weight: 700; color: var(--text); }
+
+    .subtotal-bar {
+        background: var(--card-subtle);
+        border: 1px solid var(--border);
+        border-radius: 6px;
+        padding: 8px 12px;
+        font-size: 12.5px;
+        margin-bottom: 12px;
+        display: flex;
+        justify-content: space-between;
+        flex-wrap: wrap;
+        gap: 10px;
+    }
+
+    /* Playbook Modal */
+    .modal-overlay {
+        display: none;
+        position: fixed;
+        inset: 0;
+        background: var(--modal-backdrop);
+        z-index: 1000;
+        align-items: center;
+        justify-content: center;
+        padding: 20px;
+    }
+    .modal-overlay.open { display: flex; }
+    .modal-card {
+        background: var(--card);
+        color: var(--text);
+        border: 1px solid var(--border);
+        border-top: 4px solid var(--ig-red);
         border-radius: 10px;
-        font-size: 11px;
+        max-width: 680px;
+        width: 100%;
+        max-height: 88vh;
+        overflow-y: auto;
+        padding: 22px 26px;
+        box-shadow: 0 20px 45px rgba(0, 0, 0, 0.35);
+    }
+    .modal-top {
+        display: flex;
+        justify-content: space-between;
+        align-items: flex-start;
+        gap: 12px;
+        margin-bottom: 12px;
+    }
+    .modal-top h3 { margin: 0; font-size: 17px; font-weight: 700; }
+    .modal-close {
+        background: transparent;
+        border: 1px solid var(--border);
+        color: var(--muted);
+        border-radius: 6px;
+        padding: 4px 10px;
+        cursor: pointer;
+        font-weight: 700;
+        font-size: 13px;
+    }
+    .modal-close:hover { border-color: var(--ig-red); color: var(--ig-red); }
+    .modal-meta {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px;
+        margin-bottom: 14px;
+    }
+    .modal-impact {
+        background: var(--red-bg);
+        border: 1px solid var(--red-border);
+        color: var(--red);
+        padding: 10px 14px;
+        border-radius: 6px;
+        font-size: 13px;
         font-weight: 600;
-    }}
-    .age-high {{ background: var(--red-bg); color: var(--red); }}
-    .age-med {{ background: var(--amber-bg); color: var(--amber); }}
-    .age-low {{ background: #f1f5f9; color: #475569; }}
-    .status-text {{ font-size: 11px; font-weight: 600; color: var(--navy); }}
+        margin-bottom: 14px;
+    }
+    .modal-section-title {
+        font-size: 11.5px;
+        text-transform: uppercase;
+        letter-spacing: 0.4px;
+        color: var(--muted);
+        font-weight: 700;
+        margin: 14px 0 6px;
+    }
+    .modal-card p { margin: 0 0 10px; font-size: 13.5px; }
+    .modal-card ul { margin: 0 0 10px 18px; padding: 0; font-size: 13.5px; }
+    .modal-card li { margin-bottom: 6px; }
 
-    footer {{ text-align: center; font-size: 12px; color: var(--muted); margin-top: 12px; }}
+    footer { text-align: center; font-size: 12px; color: var(--muted); margin-top: 16px; }
 </style>
 </head>
 <body>
 <div class="container">
     <header>
-        <div>
-            <h1>Custody Migration MI Dashboard (FCA CASS 6)</h1>
-            <div class="sub">Omnibus Share Dealing Model | Dual Reconciliation Pack | As of: {html.escape(as_of_date)}</div>
+        <div class="brand-title">
+            <div class="brand-mark"></div>
+            <div>
+                <h1>Custody Migration MI Dashboard (FCA CASS 6)</h1>
+                <div class="sub">Omnibus Share Dealing Model | Dual Reconciliation Pack | As of: __AS_OF_DATE__</div>
+            </div>
         </div>
-        <div class="{readiness_class}">Legacy Decommission: {readiness_label}</div>
+        <div class="header-actions">
+            <div class="__READINESS_CLASS__">Legacy Decommission: __READINESS_LABEL__</div>
+            <button class="theme-btn" id="themeToggle" onclick="toggleTheme()">Dark Mode</button>
+        </div>
     </header>
 
-    <div class="kpi-grid">
-        <div class="kpi-card">
-            <div class="kpi-label">Total Assets in Migration</div>
-            <div class="kpi-value">{fmt_gbp(total_assets_gbp)}</div>
-            <div class="kpi-sub">{total_instruments} instruments across UK, US, EU</div>
-        </div>
-        <div class="kpi-card">
-            <div class="kpi-label">Positions Migrated</div>
-            <div class="kpi-value">{pct_pos_migrated:.1f}%</div>
-            <div class="kpi-sub">{migrated_instruments} / {total_instruments} instruments ({pct_value_migrated:.1f}% by GBP value)</div>
-        </div>
-        <div class="kpi-card">
-            <div class="kpi-label">Open Migration Breaks</div>
-            <div class="kpi-value">{ext_break_count}</div>
-            <div class="kpi-sub">+ {icrc_break_count} internal ICRC break(s)</div>
-        </div>
-        <div class="kpi-card">
-            <div class="kpi-label">T+0 Shortfall Funding (CASS 6.6.54R)</div>
-            <div class="kpi-value danger">{fmt_gbp(total_shortfall_gbp)}</div>
-            <div class="kpi-sub">{shortfall_count} unexplained shortfall(s) requiring firm cash today</div>
-        </div>
-    </div>
+    <nav class="tabs">
+        <button class="tab-btn active" data-tab="tab-exec" onclick="switchTab('tab-exec')">
+            Executive Overview <span class="tab-count">__EXT_BREAK_COUNT__</span>
+        </button>
+        <button class="tab-btn" data-tab="tab-icrc" onclick="switchTab('tab-icrc')">
+            ICRC &amp; Client Ledger <span class="tab-count">__CLIENT_ROW_COUNT__</span>
+        </button>
+        <button class="tab-btn" data-tab="tab-dual" onclick="switchTab('tab-dual')">
+            Depot vs Custodians <span class="tab-count">__DUAL_ROW_COUNT__</span>
+        </button>
+        <button class="tab-btn" data-tab="tab-mt537" onclick="switchTab('tab-mt537')">
+            Pending MT537 / MT548 <span class="tab-count">__MT537_ROW_COUNT__</span>
+        </button>
+    </nav>
 
-    {icrc_html}
-
-    <div class="two-col">
-        <div class="panel" style="margin-bottom:0;">
-            <h2>Legacy Custodian Decommission Gates</h2>
-            {gates_html}
+    <!-- TAB 1: EXECUTIVE OVERVIEW -->
+    <section id="tab-exec" class="tab-pane active">
+        <div class="kpi-grid">
+            <div class="kpi-card">
+                <div class="kpi-label">Total Assets in Migration</div>
+                <div class="kpi-value">__TOTAL_ASSETS_GBP__</div>
+                <div class="kpi-sub">__TOTAL_INSTRUMENTS__ instruments across UK, US, EU</div>
+            </div>
+            <div class="kpi-card">
+                <div class="kpi-label">Positions Migrated</div>
+                <div class="kpi-value">__PCT_POS_MIGRATED__%</div>
+                <div class="kpi-sub">__MIGRATED_INSTRUMENTS__ / __TOTAL_INSTRUMENTS__ instruments (__PCT_VAL_MIGRATED__% by GBP value)</div>
+            </div>
+            <div class="kpi-card">
+                <div class="kpi-label">Open Migration Breaks</div>
+                <div class="kpi-value">__EXT_BREAK_COUNT__</div>
+                <div class="kpi-sub">+ __ICRC_BREAK_COUNT__ internal ICRC break(s)</div>
+            </div>
+            <div class="kpi-card">
+                <div class="kpi-label">T+0 Shortfall Funding (CASS 6.6.54R)</div>
+                <div class="kpi-value danger">__TOTAL_SHORTFALL_GBP__</div>
+                <div class="kpi-sub">__SHORTFALL_COUNT__ unexplained shortfall(s) requiring firm cash today</div>
+            </div>
         </div>
-        <div class="panel" style="margin-bottom:0;">
-            <h2>CASS 6.6.54R Shortfall Funding Instruction (T+0)</h2>
-            <table>
+
+        __ICRC_BANNER_HTML__
+
+        <div class="two-col">
+            <div class="panel" style="margin-bottom:0;">
+                <h2>Legacy Custodian Decommission Gates</h2>
+                __GATES_HTML__
+            </div>
+            <div class="panel" style="margin-bottom:0;">
+                <h2>CASS 6.6.54R Shortfall Funding Instruction (T+0)</h2>
+                <table>
+                    <thead>
+                        <tr>
+                            <th>Break ID</th>
+                            <th>Instrument</th>
+                            <th>Mkt</th>
+                            <th class="num">Shortfall</th>
+                            <th class="num">T-1 Price</th>
+                            <th class="num">Funding (GBP)</th>
+                            <th>Action</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        __SHORTFALL_ROWS_HTML__
+                    </tbody>
+                </table>
+            </div>
+        </div>
+
+        <div class="panel">
+            <h2>
+                <span>Single Migration Break Log (CASS 6.6.37R)</span>
+                <span class="muted small" id="breakCountLabel">Showing __EXT_BREAK_COUNT__ of __EXT_BREAK_COUNT__ breaks</span>
+            </h2>
+
+            <div class="owner-grid">
+                __OWNER_CARDS_HTML__
+            </div>
+
+            <div class="filters">
+                <select id="ownerFilter" onchange="filterBreakTable()">
+                    <option value="ALL">All Owners</option>
+                    <option value="Broker">Broker</option>
+                    <option value="Operations">Operations</option>
+                    <option value="Finance Systems">Finance Systems</option>
+                </select>
+                <select id="categoryFilter" onchange="filterBreakTable()">
+                    <option value="ALL">All Categories</option>
+                    <option value="UNEXPLAINED_SHORTFALL">UNEXPLAINED_SHORTFALL</option>
+                    <option value="SSI_PSET_ERROR">SSI_PSET_ERROR</option>
+                    <option value="CA_ISIN_MISMATCH">CA_ISIN_MISMATCH</option>
+                    <option value="FOP_IN_TRANSIT">FOP_IN_TRANSIT</option>
+                    <option value="RESIDUAL_INCOME">RESIDUAL_INCOME</option>
+                </select>
+            </div>
+
+            <table id="breakTable">
                 <thead>
                     <tr>
                         <th>Break ID</th>
                         <th>Instrument</th>
-                        <th>Mkt</th>
-                        <th class="num">Shortfall</th>
-                        <th class="num">T-1 Price</th>
-                        <th class="num">Funding (GBP)</th>
-                        <th>Deadline</th>
+                        <th>Category</th>
+                        <th class="num">Unit Diff</th>
+                        <th class="num">GBP Exposure</th>
+                        <th class="num">Age</th>
+                        <th>Owner</th>
+                        <th>Perm Fix</th>
+                        <th>Status</th>
+                        <th>Details</th>
+                        <th>Actions</th>
                     </tr>
                 </thead>
                 <tbody>
-                    {shortfall_rows_html}
+                    __BREAK_ROWS_HTML__
                 </tbody>
             </table>
         </div>
-    </div>
+    </section>
 
-    <div class="panel">
-        <h2>
-            <span>Single Migration Break Log (CASS 6.6.37R)</span>
-            <span class="muted small" id="rowCountLabel">Showing {ext_break_count} of {ext_break_count} breaks</span>
-        </h2>
-
-        <div class="owner-grid">
-            {owner_cards_html}
+    <!-- TAB 2: ICRC & CLIENT LEDGER -->
+    <section id="tab-icrc" class="tab-pane">
+        <div class="panel">
+            <h2>
+                <span>Internal Custody Record Check (CASS 6.6.11R / 6.6.14R)</span>
+                <span class="muted small">Strictly Client Ledger vs Internal Depot (zero custodian input)</span>
+            </h2>
+            <div class="filters">
+                <input type="text" id="icrcSearch" placeholder="Filter by ISIN, Ticker, or BREAK..." oninput="filterSimpleTable('icrcTable', 'icrcSearch')">
+                <button class="btn-xs" onclick="document.getElementById('icrcSearch').value='BREAK'; filterSimpleTable('icrcTable','icrcSearch');">Breaks Only</button>
+                <button class="btn-xs" onclick="document.getElementById('icrcSearch').value=''; filterSimpleTable('icrcTable','icrcSearch');">Reset</button>
+            </div>
+            <table id="icrcTable">
+                <thead>
+                    <tr>
+                        <th>ISIN</th>
+                        <th>Ticker</th>
+                        <th>Mkt</th>
+                        <th class="num">Client Ledger Total</th>
+                        <th class="num">Internal Depot</th>
+                        <th class="num">Variance (Units)</th>
+                        <th>Status</th>
+                        <th>Sub-Ledger</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    __ICRC_ROWS_HTML__
+                </tbody>
+            </table>
         </div>
 
-        <div class="filters">
-            <select id="ownerFilter" onchange="filterTable()">
-                <option value="ALL">All Owners</option>
-                <option value="Broker">Broker</option>
-                <option value="Operations">Operations</option>
-                <option value="Finance Systems">Finance Systems</option>
-            </select>
-            <select id="categoryFilter" onchange="filterTable()">
-                <option value="ALL">All Categories</option>
-                <option value="UNEXPLAINED_SHORTFALL">UNEXPLAINED_SHORTFALL</option>
-                <option value="SSI_PSET_ERROR">SSI_PSET_ERROR</option>
-                <option value="CA_ISIN_MISMATCH">CA_ISIN_MISMATCH</option>
-                <option value="FOP_IN_TRANSIT">FOP_IN_TRANSIT</option>
-                <option value="RESIDUAL_INCOME">RESIDUAL_INCOME</option>
-            </select>
+        <div class="panel">
+            <h2>
+                <span>Underlying Client Sub-Ledger (client_ledger.csv)</span>
+                <span class="muted small">Individual client positions backing the omnibus depot</span>
+            </h2>
+            <div class="filters">
+                <input type="text" id="clientSearch" placeholder="Filter by ISIN, Ticker, or Client ID (e.g. GB0002875804)..." oninput="filterClientTable()">
+                <button class="btn-xs" onclick="document.getElementById('clientSearch').value=''; filterClientTable();">Clear Filter</button>
+            </div>
+            <div class="subtotal-bar">
+                <span id="clientCountSummary">Showing __CLIENT_ROW_COUNT__ positions</span>
+                <span>Filtered Units Subtotal: <strong class="mono" id="clientUnitsSubtotal">-</strong></span>
+            </div>
+            <table id="clientTable">
+                <thead>
+                    <tr>
+                        <th>Client ID</th>
+                        <th>ISIN</th>
+                        <th>Ticker</th>
+                        <th>Mkt</th>
+                        <th>CCY</th>
+                        <th class="num">Units</th>
+                        <th>As Of Date</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    __CLIENT_ROWS_HTML__
+                </tbody>
+            </table>
+        </div>
+    </section>
+
+    <!-- TAB 3: DEPOT VS CUSTODIANS -->
+    <section id="tab-dual" class="tab-pane">
+        <div class="panel">
+            <h2>
+                <span>Dual External Custody Reconciliation Source (CASS 6.6.37R)</span>
+                <span class="muted small">Internal Depot vs (Legacy MT535 + New MT535)</span>
+            </h2>
+            <div class="filters">
+                <input type="text" id="dualSearch" placeholder="Filter by ISIN, Ticker, or Market (e.g. DGE, ULVR)..." oninput="filterSimpleTable('dualTable', 'dualSearch')">
+                <button class="btn-xs" onclick="document.getElementById('dualSearch').value=''; filterSimpleTable('dualTable','dualSearch');">Reset</button>
+            </div>
+            <table id="dualTable">
+                <thead>
+                    <tr>
+                        <th>ISIN</th>
+                        <th>Ticker</th>
+                        <th>Mkt</th>
+                        <th class="num">Internal Depot</th>
+                        <th class="num">Legacy MT535</th>
+                        <th class="num">New MT535</th>
+                        <th class="num">Custodian Total</th>
+                        <th class="num">Unit Diff</th>
+                        <th class="num">T-1 Close</th>
+                        <th class="num">GBP Value</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    __DUAL_ROWS_HTML__
+                </tbody>
+            </table>
         </div>
 
-        <table id="breakTable">
-            <thead>
-                <tr>
-                    <th>Break ID</th>
-                    <th>Instrument</th>
-                    <th>Category</th>
-                    <th class="num">Unit Diff</th>
-                    <th class="num">GBP Exposure</th>
-                    <th class="num">Age</th>
-                    <th>Owner</th>
-                    <th>Perm Fix</th>
-                    <th>Status</th>
-                    <th>Details</th>
-                </tr>
-            </thead>
-            <tbody>
-                {break_rows_html}
-            </tbody>
-        </table>
-    </div>
+        <div class="panel">
+            <h2>
+                <span>Legacy Residual Cash / Income Tails (CASS 7 Interface)</span>
+                <span class="muted small">Blocking Legacy Custodian account closure</span>
+            </h2>
+            <table>
+                <thead>
+                    <tr>
+                        <th>Account ID</th>
+                        <th>ISIN</th>
+                        <th>Ticker</th>
+                        <th>Mkt</th>
+                        <th class="num">Cash Amount</th>
+                        <th class="num">GBP Equiv</th>
+                        <th>First Detected</th>
+                        <th>Narrative</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    __TAILS_ROWS_HTML__
+                </tbody>
+            </table>
+        </div>
+    </section>
+
+    <!-- TAB 4: PENDING INSTRUCTIONS MT537/MT548 -->
+    <section id="tab-mt537" class="tab-pane">
+        <div class="panel">
+            <h2>
+                <span>Open Settlement &amp; Migration Instructions (pending_instructions_mt537.csv)</span>
+                <span class="muted small">Includes FOP PEND, SSI/PSET REJT, and normal future-dated DvP MACH</span>
+            </h2>
+            <div class="filters">
+                <input type="text" id="mt537Search" placeholder="Filter by ISIN, Ticker, Ref, or Status (PEND/REJT/MACH)..." oninput="filterSimpleTable('mt537Table', 'mt537Search')">
+                <button class="btn-xs" onclick="document.getElementById('mt537Search').value=''; filterSimpleTable('mt537Table','mt537Search');">Reset</button>
+            </div>
+            <table id="mt537Table">
+                <thead>
+                    <tr>
+                        <th>Instruction Ref</th>
+                        <th>Type</th>
+                        <th>ISIN</th>
+                        <th>Ticker</th>
+                        <th>Mkt</th>
+                        <th class="num">Units</th>
+                        <th>Instr Date</th>
+                        <th>ISD</th>
+                        <th>MT548 Status</th>
+                        <th>Reason Code</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    __MT537_ROWS_HTML__
+                </tbody>
+            </table>
+        </div>
+    </section>
 
     <footer>
         Synthetic prototype data generated for demonstration purposes only. Not based on live client or firm records.
     </footer>
 </div>
 
+<!-- CASS 6 DECISION PLAYBOOK MODAL -->
+<div class="modal-overlay" id="playbookModal" onclick="if(event.target === this) closePlaybook()">
+    <div class="modal-card">
+        <div class="modal-top">
+            <h3 id="pbTitle">Playbook</h3>
+            <button class="modal-close" onclick="closePlaybook()">ESC / Close</button>
+        </div>
+        <div class="modal-meta">
+            <span class="pill pill-gray" id="pbRule"></span>
+            <span class="pill pill-blue" id="pbOwner"></span>
+        </div>
+        <div class="modal-impact" id="pbImpact"></div>
+        <div class="modal-section-title">Situation Summary</div>
+        <p id="pbSummary"></p>
+        <div class="modal-section-title">Probable Root Causes / Hypotheses</div>
+        <ul id="pbHypotheses"></ul>
+        <div class="modal-section-title">Required Resolution &amp; Escalation Steps</div>
+        <ul id="pbSteps"></ul>
+    </div>
+</div>
+
 <script>
-function filterTable() {{
+const PLAYBOOK = __PLAYBOOK_JSON__;
+
+function openPlaybook(key) {
+    const item = PLAYBOOK[key];
+    if (!item) return;
+    document.getElementById("pbTitle").textContent = item.title;
+    document.getElementById("pbRule").textContent = item.rule;
+    document.getElementById("pbOwner").textContent = "Owner: " + item.owner;
+    document.getElementById("pbImpact").textContent = item.impact;
+    document.getElementById("pbSummary").textContent = item.summary;
+
+    const hypList = document.getElementById("pbHypotheses");
+    hypList.innerHTML = "";
+    item.hypotheses.forEach(h => {
+        const li = document.createElement("li");
+        li.textContent = h;
+        hypList.appendChild(li);
+    });
+
+    const stepList = document.getElementById("pbSteps");
+    stepList.innerHTML = "";
+    item.steps.forEach(s => {
+        const li = document.createElement("li");
+        li.textContent = s;
+        stepList.appendChild(li);
+    });
+
+    document.getElementById("playbookModal").classList.add("open");
+}
+
+function closePlaybook() {
+    document.getElementById("playbookModal").classList.remove("open");
+}
+
+document.addEventListener("keydown", e => {
+    if (e.key === "Escape") closePlaybook();
+});
+
+function applyTheme(theme) {
+    document.documentElement.setAttribute("data-theme", theme);
+    const btn = document.getElementById("themeToggle");
+    btn.textContent = theme === "dark" ? "Light Mode" : "Dark Mode";
+    localStorage.setItem("cass6_dashboard_theme", theme);
+}
+
+function toggleTheme() {
+    const current = document.documentElement.getAttribute("data-theme") || "light";
+    applyTheme(current === "dark" ? "light" : "dark");
+}
+
+(function init() {
+    const saved = localStorage.getItem("cass6_dashboard_theme");
+    if (saved === "dark" || saved === "light") {
+        applyTheme(saved);
+    }
+    filterClientTable();
+})();
+
+function switchTab(tabId) {
+    document.querySelectorAll(".tab-pane").forEach(p => p.classList.remove("active"));
+    document.querySelectorAll(".tab-btn").forEach(b => b.classList.remove("active"));
+    document.getElementById(tabId).classList.add("active");
+    const activeBtn = document.querySelector(`.tab-btn[data-tab="${tabId}"]`);
+    if (activeBtn) activeBtn.classList.add("active");
+    window.scrollTo({ top: 0, behavior: "smooth" });
+}
+
+function drillDown(tabId, query) {
+    switchTab(tabId);
+    if (tabId === "tab-icrc") {
+        document.getElementById("icrcSearch").value = query;
+        filterSimpleTable("icrcTable", "icrcSearch");
+        document.getElementById("clientSearch").value = query;
+        filterClientTable();
+    } else if (tabId === "tab-dual") {
+        document.getElementById("dualSearch").value = query;
+        filterSimpleTable("dualTable", "dualSearch");
+    } else if (tabId === "tab-mt537") {
+        document.getElementById("mt537Search").value = query;
+        filterSimpleTable("mt537Table", "mt537Search");
+    }
+}
+
+function filterClientByIsin(isin) {
+    const input = document.getElementById("clientSearch");
+    input.value = isin;
+    filterClientTable();
+    document.getElementById("clientTable").scrollIntoView({ behavior: "smooth", block: "start" });
+}
+
+function filterBreakTable() {
     const owner = document.getElementById("ownerFilter").value;
     const category = document.getElementById("categoryFilter").value;
     const rows = document.querySelectorAll("#breakTable tbody tr");
     let visible = 0;
-    rows.forEach(row => {{
+    rows.forEach(row => {
         const matchOwner = owner === "ALL" || row.dataset.owner === owner;
         const matchCat = category === "ALL" || row.dataset.category === category;
-        if (matchOwner && matchCat) {{
+        if (matchOwner && matchCat) {
             row.style.display = "";
             visible++;
-        }} else {{
+        } else {
             row.style.display = "none";
-        }}
-    }});
-    document.getElementById("rowCountLabel").textContent = `Showing ${{visible}} of ${{rows.length}} breaks`;
-}}
+        }
+    });
+    document.getElementById("breakCountLabel").textContent = `Showing ${visible} of ${rows.length} breaks`;
+}
+
+function filterSimpleTable(tableId, inputId) {
+    const q = document.getElementById(inputId).value.trim().toLowerCase();
+    const rows = document.querySelectorAll(`#${tableId} tbody tr`);
+    rows.forEach(row => {
+        const hay = (row.dataset.search || row.textContent).toLowerCase();
+        row.style.display = !q || hay.includes(q) ? "" : "none";
+    });
+}
+
+function filterClientTable() {
+    const q = document.getElementById("clientSearch").value.trim().toLowerCase();
+    const rows = document.querySelectorAll("#clientTable tbody tr");
+    let visible = 0;
+    let unitsSum = 0;
+    rows.forEach(row => {
+        const hay = `${row.dataset.isin} ${row.dataset.client} ${row.dataset.ticker}`.toLowerCase();
+        if (!q || hay.includes(q)) {
+            row.style.display = "";
+            visible++;
+            unitsSum += parseFloat(row.dataset.units || "0");
+        } else {
+            row.style.display = "none";
+        }
+    });
+    document.getElementById("clientCountSummary").textContent = `Showing ${visible} of ${rows.length} client positions`;
+    document.getElementById("clientUnitsSubtotal").textContent = unitsSum.toLocaleString("en-GB") + " units";
+}
 </script>
 </body>
 </html>
 """
 
+    replacements = {
+        "__AS_OF_DATE__": esc(as_of_date),
+        "__READINESS_CLASS__": readiness_class,
+        "__READINESS_LABEL__": esc(readiness_label),
+        "__TOTAL_ASSETS_GBP__": fmt_gbp(total_assets_gbp),
+        "__TOTAL_INSTRUMENTS__": str(total_instruments),
+        "__PCT_POS_MIGRATED__": f"{pct_pos_migrated:.1f}",
+        "__MIGRATED_INSTRUMENTS__": str(migrated_instruments),
+        "__PCT_VAL_MIGRATED__": f"{pct_value_migrated:.1f}",
+        "__EXT_BREAK_COUNT__": str(ext_break_count),
+        "__ICRC_BREAK_COUNT__": str(icrc_break_count),
+        "__TOTAL_SHORTFALL_GBP__": fmt_gbp(total_shortfall_gbp),
+        "__SHORTFALL_COUNT__": str(shortfall_count),
+        "__CLIENT_ROW_COUNT__": str(len(client_ledger)),
+        "__DUAL_ROW_COUNT__": str(len(dual_df)),
+        "__MT537_ROW_COUNT__": str(len(pending_mt537)),
+        "__ICRC_BANNER_HTML__": icrc_banner_html,
+        "__GATES_HTML__": gates_html,
+        "__SHORTFALL_ROWS_HTML__": shortfall_rows_html,
+        "__OWNER_CARDS_HTML__": owner_cards_html,
+        "__BREAK_ROWS_HTML__": break_rows_html,
+        "__ICRC_ROWS_HTML__": icrc_rows_html,
+        "__CLIENT_ROWS_HTML__": client_rows_html,
+        "__DUAL_ROWS_HTML__": dual_rows_html,
+        "__TAILS_ROWS_HTML__": tails_rows_html,
+        "__MT537_ROWS_HTML__": mt537_rows_html,
+        "__PLAYBOOK_JSON__": playbook_json,
+    }
+
+    html_doc = html_template
+    for key, value in replacements.items():
+        html_doc = html_doc.replace(key, value)
+
     OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
     DASHBOARD_FILE.write_text(html_doc, encoding="utf-8")
-    print(f"Dashboard generated: {DASHBOARD_FILE.resolve()}")
-    print(f"  Total Assets in Migration : {fmt_gbp(total_assets_gbp)}")
-    print(f"  Positions Migrated        : {migrated_instruments}/{total_instruments} ({pct_pos_migrated:.1f}%)")
-    print(f"  Legacy Decommission Status: {readiness_label}")
+    print(f"Upgraded IG-themed Dashboard with Playbook Modal generated: {DASHBOARD_FILE.resolve()}")
 
 
 if __name__ == "__main__":

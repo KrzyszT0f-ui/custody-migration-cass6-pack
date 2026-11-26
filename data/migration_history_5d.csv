@@ -1,0 +1,6 @@
+as_of_date,wave,migrated_instruments,total_instruments,pct_migrated,open_breaks,fop_in_transit,shortfall_gbp,icrc_breaks,key_event
+2026-11-20,Wave 1A (UK Core),6,30,20.0,4,2,0.0,0,Wave 1A FOP initiated; 2 residual dividend tails flagged on Legacy
+2026-11-23,Wave 1B (US Tech),12,30,40.0,8,4,0.0,0,DGE & TSLA 10:1 reverse split Ex-Date; AZN & MSFT MT548 REJT
+2026-11-24,Wave 1C (EU Core),15,30,50.0,9,5,0.0,0,AAPL FOP crosses dividend Ex-Date (Market Claim triggered)
+2026-11-25,Wave 1C Settlement,17,30,56.7,11,4,17190.55,0,ULVR & NVDA settled short at New Custodian (CASS 6.6.54R T+0 triggered)
+2026-11-26,Pre-Wave 2 Gate,19,30,63.3,11,3,17190.55,1,BATS ICRC break (-150u); BP frozen at Legacy for Scrip Dividend

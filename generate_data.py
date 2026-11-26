@@ -1,7 +1,9 @@
 """
 Deterministic synthetic data generator for FCA CASS 6 Custody Migration prototype.
-Generates 6 CSV files in ./data/ representing an omnibus share dealing broker
-mid-migration from a Legacy Custodian to a New Custodian.
+Generates 8 CSV files in ./data/:
+- 6 core T0 reconciliation files (client ledger, depot, Legacy/New MT535, MT537, T-1 prices)
+- 1 5-day migration trend file (migration_history_5d.csv)
+- 1 corporate actions lifecycle calendar (corporate_actions_calendar.csv)
 """
 
 from __future__ import annotations
@@ -62,7 +64,6 @@ INSTRUMENTS = [
 ]
 
 # Post-split new ISINs for Scenario 4 (CA mapping gap: 10-for-1 reverse split)
-# Applied to index 6 (DGE) and index 16 (TSLA)
 CA_SPLIT_MAP = {
     "GB0002374006": ("GB00BN99RS01", 10),  # DGE 10:1 reverse split
     "US88160R1014": ("US88160R9999", 10),  # TSLA 10:1 reverse split
@@ -74,11 +75,9 @@ def generate_client_ledger(rng: random.Random) -> pd.DataFrame:
     clients = [f"CL{i:04d}" for i in range(1, 46)]
     rows = []
 
-    # Step 1: Ensure every instrument has at least 4 client positions (120 rows)
     for isin, ticker, _, market, currency, _ in INSTRUMENTS:
         chosen_clients = rng.sample(clients, 4)
         for cid in chosen_clients:
-            # Multiples of 10 so reverse split math stays clean and exact
             units = rng.randint(5, 40) * 10
             rows.append({
                 "client_id": cid,
@@ -90,7 +89,6 @@ def generate_client_ledger(rng: random.Random) -> pd.DataFrame:
                 "as_of_date": AS_OF_DATE.isoformat(),
             })
 
-    # Step 2: Add 130 more unique (client_id, isin) positions to reach 250 rows
     existing_pairs = {(r["client_id"], r["isin"]) for r in rows}
     while len(rows) < 250:
         cid = rng.choice(clients)
@@ -109,15 +107,11 @@ def generate_client_ledger(rng: random.Random) -> pd.DataFrame:
             "as_of_date": AS_OF_DATE.isoformat(),
         })
 
-    df = pd.DataFrame(rows).sort_values(["isin", "client_id"]).reset_index(drop=True)
-    return df
+    return pd.DataFrame(rows).sort_values(["isin", "client_id"]).reset_index(drop=True)
 
 
 def build_internal_depot(client_ledger: pd.DataFrame) -> tuple[pd.DataFrame, dict]:
-    """
-    Aggregate client ledger to internal omnibus depot level.
-    Inject Scenario 1: 1 internal consistency break (ICRC CASS 6.6.11R).
-    """
+    """Aggregate client ledger to internal omnibus depot level and inject 1 ICRC break."""
     depot = (
         client_ledger.groupby(["isin", "ticker", "market", "currency"], as_index=False)["units"]
         .sum()
@@ -125,7 +119,6 @@ def build_internal_depot(client_ledger: pd.DataFrame) -> tuple[pd.DataFrame, dic
     )
     depot["as_of_date"] = AS_OF_DATE.isoformat()
 
-    # Scenario 1: ICRC break on BATS (GB0002875804) -> internal depot understated by 150 units
     icrc_isin = "GB0002875804"
     icrc_diff = -150.0
     depot.loc[depot["isin"] == icrc_isin, "depot_units"] += icrc_diff
@@ -137,18 +130,14 @@ def build_internal_depot(client_ledger: pd.DataFrame) -> tuple[pd.DataFrame, dic
 def build_custodian_and_pending_files(
     internal_depot: pd.DataFrame,
 ) -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame, list[str]]:
-    """
-    Distribute internal_depot positions across Legacy Custodian, New Custodian,
-    and Pending Instructions (MT537/MT548) with mathematically exact break scenarios.
-    """
-    # Scenario assignments by ISIN (mutually exclusive for clean auditability)
+    """Distribute internal_depot positions across Legacy, New, and Pending MT537."""
     fop_in_transit_isins = {"GB00B03MLX29", "US0378331005", "DE0007164600"}  # SHEL, AAPL, SAP (3)
     ssi_pset_error_isins = {"GB0009895292", "US5949181045"}                  # AZN, MSFT (2)
     ca_mismatch_isins = set(CA_SPLIT_MAP.keys())                             # DGE, TSLA (2)
     residual_income_isins = {"GB0005405286", "NL0010273215"}                 # HSBA, ASML (2)
     shortfall_specs = {
-        "GB00B10RZP78": 200.0,   # ULVR: missing 200 units (CASS 6.6.54R)
-        "US67066G1040": 75.0,    # NVDA: missing 75 units (CASS 6.6.54R)
+        "GB00B10RZP78": 200.0,   # ULVR
+        "US67066G1040": 75.0,    # NVDA
     }
     clean_legacy_isins = {
         "GB0007980591",  # BP
@@ -159,11 +148,7 @@ def build_custodian_and_pending_files(
         "FR0000120271",  # TTE
     }
 
-    legacy_rows = []
-    new_rows = []
-    pending_rows = []
-    audit_log = []
-
+    legacy_rows, new_rows, pending_rows, audit_log = [], [], [], []
     instr_seq = 1001
 
     for _, row in internal_depot.iterrows():
@@ -173,7 +158,6 @@ def build_custodian_and_pending_files(
         ccy = row["currency"]
         units = float(row["depot_units"])
 
-        # Scenario 2: 3x FOP In-Transit (left Legacy, not yet at New, confirmed in MT537)
         if isin in fop_in_transit_isins:
             age = 2 if market == "UK" else 3
             instr_date = (AS_OF_DATE - timedelta(days=age)).isoformat()
@@ -193,7 +177,6 @@ def build_custodian_and_pending_files(
             audit_log.append(f"FOP_IN_TRANSIT: {ticker} ({isin}) | {units:.0f} units | age {age}d")
             instr_seq += 1
 
-        # Scenario 3: 2x SSI/PSET Error (MT548 REJT, position still sits at Legacy)
         elif isin in ssi_pset_error_isins:
             age = 4 if market == "UK" else 5
             instr_date = (AS_OF_DATE - timedelta(days=age)).isoformat()
@@ -227,7 +210,6 @@ def build_custodian_and_pending_files(
             audit_log.append(f"SSI_PSET_ERROR: {ticker} ({isin}) | {units:.0f} units at Legacy | REJT age {age}d")
             instr_seq += 1
 
-        # Scenario 4: 2x CA Mapping Gap (10:1 Reverse Split -> New ISIN & units/10 at New Custodian)
         elif isin in ca_mismatch_isins:
             new_isin, ratio = CA_SPLIT_MAP[isin]
             post_split_units = units / ratio
@@ -250,7 +232,6 @@ def build_custodian_and_pending_files(
                 f"CA_ISIN_MISMATCH: {ticker} | Old {isin} ({units:.0f}) vs New {new_isin} ({post_split_units:.0f})"
             )
 
-        # Scenario 5: 2x Residual Income / Cash Tail on Legacy Account (stock migrated to New)
         elif isin in residual_income_isins:
             new_rows.append({
                 "custodian": "NEW_CUSTODIAN",
@@ -286,7 +267,6 @@ def build_custodian_and_pending_files(
                 f"RESIDUAL_INCOME: {ticker} ({isin}) | Stock migrated, {tail_amt:.2f} {ccy} tail at Legacy (11d)"
             )
 
-        # Scenario 6: 2x Unexplained Shortfall (CASS 6.6.54R -> T+0 firm cash funding required)
         elif isin in shortfall_specs:
             missing_units = shortfall_specs[isin]
             held_units = units - missing_units
@@ -310,7 +290,6 @@ def build_custodian_and_pending_files(
                 f"(Shortfall: -{missing_units:.0f})"
             )
 
-        # Clean positions still waiting at Legacy Custodian for next migration wave
         elif isin in clean_legacy_isins:
             legacy_rows.append({
                 "custodian": "LEGACY_CUSTODIAN",
@@ -327,7 +306,6 @@ def build_custodian_and_pending_files(
                 "narrative": "Scheduled Wave 2 migration",
             })
 
-        # Clean migrated positions at New Custodian (includes ICRC instrument BATS matching internal_depot)
         else:
             new_rows.append({
                 "custodian": "NEW_CUSTODIAN",
@@ -344,7 +322,6 @@ def build_custodian_and_pending_files(
                 "narrative": "Migrated clean",
             })
 
-    # Add 1 normal, future-dated open DvP trade in MT537 (not a break, settles T+1)
     pending_rows.append({
         "instruction_ref": f"DVP-{instr_seq}",
         "instruction_type": "DVP_CLIENT_TRADE",
@@ -380,7 +357,6 @@ def build_market_prices() -> pd.DataFrame:
             "fx_to_gbp": FX_TO_GBP[ccy],
             "price_date": T_MINUS_1.isoformat(),
         })
-        # Add post-split ISIN price (10x pre-split price)
         if isin in CA_SPLIT_MAP:
             new_isin, ratio = CA_SPLIT_MAP[isin]
             rows.append({
@@ -396,6 +372,158 @@ def build_market_prices() -> pd.DataFrame:
     return pd.DataFrame(rows)
 
 
+def build_migration_history_5d() -> pd.DataFrame:
+    """Generate a 5-business-day migration time series leading up to T0 (2026-11-26)."""
+    history = [
+        {
+            "as_of_date": "2026-11-20",
+            "wave": "Wave 1A (UK Core)",
+            "migrated_instruments": 6,
+            "total_instruments": 30,
+            "pct_migrated": 20.0,
+            "open_breaks": 4,
+            "fop_in_transit": 2,
+            "shortfall_gbp": 0.00,
+            "icrc_breaks": 0,
+            "key_event": "Wave 1A FOP initiated; 2 residual dividend tails flagged on Legacy",
+        },
+        {
+            "as_of_date": "2026-11-23",
+            "wave": "Wave 1B (US Tech)",
+            "migrated_instruments": 12,
+            "total_instruments": 30,
+            "pct_migrated": 40.0,
+            "open_breaks": 8,
+            "fop_in_transit": 4,
+            "shortfall_gbp": 0.00,
+            "icrc_breaks": 0,
+            "key_event": "DGE & TSLA 10:1 reverse split Ex-Date; AZN & MSFT MT548 REJT",
+        },
+        {
+            "as_of_date": "2026-11-24",
+            "wave": "Wave 1C (EU Core)",
+            "migrated_instruments": 15,
+            "total_instruments": 30,
+            "pct_migrated": 50.0,
+            "open_breaks": 9,
+            "fop_in_transit": 5,
+            "shortfall_gbp": 0.00,
+            "icrc_breaks": 0,
+            "key_event": "AAPL FOP crosses dividend Ex-Date (Market Claim triggered)",
+        },
+        {
+            "as_of_date": "2026-11-25",
+            "wave": "Wave 1C Settlement",
+            "migrated_instruments": 17,
+            "total_instruments": 30,
+            "pct_migrated": 56.7,
+            "open_breaks": 11,
+            "fop_in_transit": 4,
+            "shortfall_gbp": 17190.55,
+            "icrc_breaks": 0,
+            "key_event": "ULVR & NVDA settled short at New Custodian (CASS 6.6.54R T+0 triggered)",
+        },
+        {
+            "as_of_date": AS_OF_DATE.isoformat(),
+            "wave": "Pre-Wave 2 Gate",
+            "migrated_instruments": 19,
+            "total_instruments": 30,
+            "pct_migrated": 63.3,
+            "open_breaks": 11,
+            "fop_in_transit": 3,
+            "shortfall_gbp": 17190.55,
+            "icrc_breaks": 1,
+            "key_event": "BATS ICRC break (-150u); BP frozen at Legacy for Scrip Dividend",
+        },
+    ]
+    return pd.DataFrame(history)
+
+
+def build_corporate_actions_calendar() -> pd.DataFrame:
+    """Generate multi-stage Corporate Action scenarios (Ex-Date -> Record Date -> Pay Date)."""
+    events = [
+        {
+            "ca_ref": "CA-2026-01",
+            "isin": "GB0002374006",
+            "ticker": "DGE",
+            "market": "UK",
+            "event_type": "REVERSE_SPLIT_10_1",
+            "ex_date": "2026-11-23",
+            "record_date": "2026-11-24",
+            "pay_date": "2026-11-26",
+            "stage": "POST_PAY_MAPPING_GAP",
+            "cass_impact": "CASS 6.6.37R (ISIN Mismatch)",
+            "details": "New Custodian booked GB00BN99RS01 (230u); internal depot still holds old ISIN (2,300u).",
+        },
+        {
+            "ca_ref": "CA-2026-02",
+            "isin": "US88160R1014",
+            "ticker": "TSLA",
+            "market": "US",
+            "event_type": "REVERSE_SPLIT_10_1",
+            "ex_date": "2026-11-23",
+            "record_date": "2026-11-24",
+            "pay_date": "2026-11-26",
+            "stage": "POST_PAY_MAPPING_GAP",
+            "cass_impact": "CASS 6.6.37R / CASS 7 (Fractions)",
+            "details": "New Custodian booked US88160R9999 (120u); verify fractional cash-in-lieu on MT566.",
+        },
+        {
+            "ca_ref": "CA-2026-03",
+            "isin": "GB0005405286",
+            "ticker": "HSBA",
+            "market": "UK",
+            "event_type": "CASH_DIVIDEND",
+            "ex_date": "2026-11-05",
+            "record_date": "2026-11-06",
+            "pay_date": "2026-11-15",
+            "stage": "RESIDUAL_TAIL_AT_LEGACY",
+            "cass_impact": "CASS 7 Sweep Required",
+            "details": "£142.80 dividend paid onto Legacy cash account post-FOP migration; blocks exit.",
+        },
+        {
+            "ca_ref": "CA-2026-04",
+            "isin": "NL0010273215",
+            "ticker": "ASML",
+            "market": "EU",
+            "event_type": "CASH_DIVIDEND",
+            "ex_date": "2026-11-05",
+            "record_date": "2026-11-06",
+            "pay_date": "2026-11-15",
+            "stage": "RESIDUAL_TAIL_AT_LEGACY",
+            "cass_impact": "CASS 7 Sweep Required",
+            "details": "€96.50 dividend paid onto Legacy cash account post-FOP migration; blocks exit.",
+        },
+        {
+            "ca_ref": "CA-2026-05",
+            "isin": "US0378331005",
+            "ticker": "AAPL",
+            "market": "US",
+            "event_type": "CASH_DIVIDEND_MARKET_CLAIM",
+            "ex_date": "2026-11-24",
+            "record_date": "2026-11-25",
+            "pay_date": "2026-12-02",
+            "stage": "IN_FLIGHT_MARKET_CLAIM",
+            "cass_impact": "Pending Settlement Claim (DTC)",
+            "details": "FOP-1004 in-transit across Record Date; DTC auto-claim tracks entitlement to New Custodian.",
+        },
+        {
+            "ca_ref": "CA-2026-06",
+            "isin": "GB0007980591",
+            "ticker": "BP",
+            "market": "UK",
+            "event_type": "SCRIP_DIVIDEND_OPTIONAL",
+            "ex_date": "2026-11-25",
+            "record_date": "2026-11-26",
+            "pay_date": "2026-12-04",
+            "stage": "MIGRATION_FROZEN_AT_LEGACY",
+            "cass_impact": "Controlled Wave 2 Hold",
+            "details": "Client election window open; FOP intentionally held at Legacy until post-Pay Date.",
+        },
+    ]
+    return pd.DataFrame(events)
+
+
 def main() -> None:
     DATA_DIR.mkdir(parents=True, exist_ok=True)
     rng = random.Random(SEED)
@@ -404,6 +532,8 @@ def main() -> None:
     internal_depot, icrc_meta = build_internal_depot(client_ledger)
     legacy_mt535, new_mt535, pending_mt537, audit_log = build_custodian_and_pending_files(internal_depot)
     market_prices = build_market_prices()
+    history_5d = build_migration_history_5d()
+    ca_calendar = build_corporate_actions_calendar()
 
     # Save CSVs
     client_ledger.to_csv(DATA_DIR / "client_ledger.csv", index=False)
@@ -412,18 +542,18 @@ def main() -> None:
     new_mt535.to_csv(DATA_DIR / "new_custodian_mt535.csv", index=False)
     pending_mt537.to_csv(DATA_DIR / "pending_instructions_mt537.csv", index=False)
     market_prices.to_csv(DATA_DIR / "market_prices_t1.csv", index=False)
+    history_5d.to_csv(DATA_DIR / "migration_history_5d.csv", index=False)
+    ca_calendar.to_csv(DATA_DIR / "corporate_actions_calendar.csv", index=False)
 
     print(f"Generated synthetic CASS 6 dataset in '{DATA_DIR}/' (as of {AS_OF_DATE}):")
-    print(f"  client_ledger.csv             : {len(client_ledger)} rows ({client_ledger['client_id'].nunique()} clients)")
-    print(f"  internal_depot.csv            : {len(internal_depot)} instruments")
-    print(f"  legacy_custodian_mt535.csv    : {len(legacy_mt535)} rows")
-    print(f"  new_custodian_mt535.csv       : {len(new_mt535)} rows")
-    print(f"  pending_instructions_mt537.csv: {len(pending_mt537)} instructions")
-    print(f"  market_prices_t1.csv          : {len(market_prices)} prices (30 base + 2 post-split ISINs)")
-    print("\nInjected Test Scenarios (Ground Truth):")
-    print(f"  [ICRC] {icrc_meta['ticker']} ({icrc_meta['isin']}): depot - client = {icrc_meta['depot_minus_client']:.0f} units")
-    for entry in audit_log:
-        print(f"  [EXT ] {entry}")
+    print(f"  client_ledger.csv               : {len(client_ledger)} rows ({client_ledger['client_id'].nunique()} clients)")
+    print(f"  internal_depot.csv              : {len(internal_depot)} instruments")
+    print(f"  legacy_custodian_mt535.csv      : {len(legacy_mt535)} rows")
+    print(f"  new_custodian_mt535.csv         : {len(new_mt535)} rows")
+    print(f"  pending_instructions_mt537.csv  : {len(pending_mt537)} instructions")
+    print(f"  market_prices_t1.csv            : {len(market_prices)} prices")
+    print(f"  migration_history_5d.csv        : {len(history_5d)} business days (T-4 to T0)")
+    print(f"  corporate_actions_calendar.csv  : {len(ca_calendar)} CA lifecycle events")
 
 
 if __name__ == "__main__":

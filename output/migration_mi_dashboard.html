@@ -84,16 +84,8 @@
     .mono { font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
     .container { max-width: 1380px; margin: 0 auto; padding: 20px 24px 36px; }
 
-    /* Subtle clickable glossary cross-references */
-    .ref-link {
-        border-bottom: 1.5px dotted currentColor;
-        cursor: pointer;
-        transition: color 0.15s, border-color 0.15s;
-    }
-    .ref-link:hover {
-        color: var(--ig-red);
-        border-bottom-color: var(--ig-red);
-    }
+    .ref-link { border-bottom: 1.5px dotted currentColor; cursor: pointer; transition: color 0.15s, border-color 0.15s; }
+    .ref-link:hover { color: var(--ig-red); border-bottom-color: var(--ig-red); }
     .clickable-pill { cursor: pointer; }
     .clickable-pill:hover { opacity: 0.85; text-decoration: underline; }
 
@@ -154,7 +146,7 @@
         border: none;
         border-bottom: 3px solid transparent;
         color: var(--muted);
-        padding: 10px 14px;
+        padding: 10px 13px;
         font-size: 13px;
         font-weight: 600;
         cursor: pointer;
@@ -169,11 +161,12 @@
         font-size: 11px;
         padding: 1px 6px;
         border-radius: 10px;
-        margin-left: 6px;
+        margin-left: 5px;
     }
     .tab-pane { display: none; }
     .tab-pane.active { display: block; }
 
+    /* Interactive KPI Cards */
     .kpi-grid {
         display: grid;
         grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
@@ -185,11 +178,20 @@
         border: 1px solid var(--border);
         border-radius: 10px;
         padding: 18px 20px;
+        cursor: pointer;
+        transition: border-color 0.15s, transform 0.15s, box-shadow 0.15s;
+        position: relative;
+    }
+    .kpi-card:hover {
+        border-color: var(--ig-red);
+        transform: translateY(-2px);
+        box-shadow: 0 6px 18px rgba(0, 0, 0, 0.08);
     }
     .kpi-label { font-size: 11.5px; text-transform: uppercase; color: var(--muted); font-weight: 700; letter-spacing: 0.4px; }
     .kpi-value { font-size: 26px; font-weight: 800; margin: 6px 0 4px; color: var(--text); letter-spacing: -0.5px; }
     .kpi-value.danger { color: var(--ig-red); }
     .kpi-sub { font-size: 12px; color: var(--muted); }
+    .kpi-hint { font-size: 11px; color: var(--ig-red); font-weight: 600; margin-top: 8px; opacity: 0.85; }
 
     .icrc-box { padding: 14px 18px; border-radius: 8px; margin-bottom: 18px; font-size: 13px; }
     .icrc-fail { background: var(--red-bg); border: 1px solid var(--red-border); color: var(--red); }
@@ -198,7 +200,8 @@
     .icrc-box li { margin-bottom: 6px; }
 
     .two-col { display: grid; grid-template-columns: 1fr 1.25fr; gap: 18px; margin-bottom: 18px; }
-    @media (max-width: 980px) { .two-col { grid-template-columns: 1fr; } }
+    .trend-grid { display: grid; grid-template-columns: 1fr 1.35fr; gap: 20px; align-items: center; }
+    @media (max-width: 980px) { .two-col, .trend-grid { grid-template-columns: 1fr; } }
 
     .panel {
         background: var(--card);
@@ -279,10 +282,7 @@
     tr:hover td { background: var(--row-hover); }
     .row-highlight-red td { background: var(--hl-red); }
     .row-highlight-amber td { background: var(--hl-amber); }
-    .glossary-focus td {
-        background: var(--red-bg) !important;
-        transition: background 0.3s ease;
-    }
+    .glossary-focus td { background: var(--red-bg) !important; transition: background 0.3s ease; }
     .num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
     .muted { color: var(--muted); }
     .small { font-size: 12px; }
@@ -313,6 +313,9 @@
         flex-wrap: wrap;
         gap: 10px;
     }
+
+    .legend { display: flex; gap: 16px; font-size: 12px; color: var(--muted); margin-top: 8px; }
+    .legend-dot { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 5px; vertical-align: middle; }
 
     /* Playbook Modal */
     .modal-overlay {
@@ -386,7 +389,7 @@
             <div class="brand-mark"></div>
             <div>
                 <h1>Custody Migration MI Dashboard (FCA CASS 6)</h1>
-                <div class="sub"><span class="ref-link" title="View Omnibus in Reference Glossary" onclick="jumpToGlossary('Omnibus')">Omnibus</span> Share Dealing Model | Dual Reconciliation Pack | As of: 2026-11-26</div>
+                <div class="sub"><span class="ref-link" title="View Omnibus in Reference Glossary" onclick="event.stopPropagation(); jumpToGlossary('Omnibus')">Omnibus</span> Share Dealing Model | Dual Reconciliation Pack | As of: 2026-11-26</div>
             </div>
         </div>
         <div class="header-actions">
@@ -408,44 +411,144 @@
         <button class="tab-btn" data-tab="tab-mt537" onclick="switchTab('tab-mt537')">
             Pending MT537 / MT548 <span class="tab-count">6</span>
         </button>
+        <button class="tab-btn" data-tab="tab-ca" onclick="switchTab('tab-ca')">
+            Corporate Actions <span class="tab-count">6</span>
+        </button>
         <button class="tab-btn" data-tab="tab-glossary" onclick="switchTab('tab-glossary')">
-            Reference &amp; Glossary <span class="tab-count">26</span>
+            Reference &amp; Glossary <span class="tab-count">33</span>
         </button>
     </nav>
 
     <!-- TAB 1: EXECUTIVE OVERVIEW -->
     <section id="tab-exec" class="tab-pane active">
         <div class="kpi-grid">
-            <div class="kpi-card">
+            <div class="kpi-card" onclick="openDualView('ALL')">
                 <div class="kpi-label">Total Assets in Migration</div>
                 <div class="kpi-value">£8,141,158.73</div>
                 <div class="kpi-sub">30 instruments across UK, US, EU</div>
+                <div class="kpi-hint">View full depot &rarr;</div>
             </div>
-            <div class="kpi-card">
+            <div class="kpi-card" onclick="openDualView('MIGRATED')">
                 <div class="kpi-label">Positions Migrated</div>
                 <div class="kpi-value">63.3%</div>
                 <div class="kpi-sub">19 / 30 instruments (63.8% by GBP value)</div>
+                <div class="kpi-hint">Filter migrated positions &rarr;</div>
             </div>
-            <div class="kpi-card">
+            <div class="kpi-card" onclick="focusBreakLog('ALL')">
                 <div class="kpi-label">Open Migration Breaks</div>
                 <div class="kpi-value">11</div>
-                <div class="kpi-sub">+ 1 internal <span class="ref-link" title="View ICRC in Reference Glossary" onclick="jumpToGlossary('ICRC')">ICRC</span> break(s)</div>
+                <div class="kpi-sub">+ 1 internal <span class="ref-link" title="View ICRC in Reference Glossary" onclick="event.stopPropagation(); jumpToGlossary('ICRC')">ICRC</span> break(s)</div>
+                <div class="kpi-hint">Jump to all 11 breaks &rarr;</div>
             </div>
-            <div class="kpi-card">
-                <div class="kpi-label">T+0 Shortfall Funding (<span class="ref-link" title="View CASS 6.6.54R in Reference Glossary" onclick="jumpToGlossary('CASS 6.6.54R')">CASS 6.6.54R</span>)</div>
+            <div class="kpi-card" onclick="focusBreakLog('UNEXPLAINED_SHORTFALL')">
+                <div class="kpi-label">T+0 Shortfall Funding (<span class="ref-link" title="View CASS 6.6.54R in Reference Glossary" onclick="event.stopPropagation(); jumpToGlossary('CASS 6.6.54R')">CASS 6.6.54R</span>)</div>
                 <div class="kpi-value danger">£17,190.55</div>
                 <div class="kpi-sub">2 unexplained shortfall(s) requiring firm cash today</div>
+                <div class="kpi-hint">Filter T+0 shortfalls &rarr;</div>
             </div>
         </div>
 
         
         <div class="icrc-box icrc-fail">
             <div class="icrc-header">
-                <strong><span class="ref-link" title="View ICRC in Reference Glossary" onclick="jumpToGlossary('ICRC')">ICRC</span> ALERT (<span class="ref-link" title="View CASS 6.6.11R in Reference Glossary" onclick="jumpToGlossary('CASS 6.6.11R')">CASS 6.6.11R</span> / <span class="ref-link" title="View CASS 6.6.14R in Reference Glossary" onclick="jumpToGlossary('CASS 6.6.14R')">CASS 6.6.14R</span>): 1 Internal Record Break Detected</strong>
+                <strong><span class="ref-link" title="View ICRC in Reference Glossary" onclick="event.stopPropagation(); jumpToGlossary('ICRC')">ICRC</span> ALERT (<span class="ref-link" title="View CASS 6.6.11R in Reference Glossary" onclick="event.stopPropagation(); jumpToGlossary('CASS 6.6.11R')">CASS 6.6.11R</span> / <span class="ref-link" title="View CASS 6.6.14R in Reference Glossary" onclick="event.stopPropagation(); jumpToGlossary('CASS 6.6.14R')">CASS 6.6.14R</span>): 1 Internal Record Break Detected</strong>
             </div>
             <ul><li><span class='mono'><strong>BATS</strong> (GB0002875804)</span>: Client Total = <strong>1,600</strong>, Internal Depot = <strong>1,450</strong>, Variance = <strong>-150 units</strong> (Owner: Finance Systems) <button class='btn-inline' onclick="drillDown('tab-icrc', 'GB0002875804')">Inspect Ledger &rarr;</button><button class='btn-inline btn-playbook' onclick="openPlaybook('ICRC-GB0002875804')">Playbook &amp; T+0 Rule</button></li></ul>
         </div>
         
+
+        <!-- 5-Day Migration Trend Panel -->
+        <div class="panel">
+            <h2>
+                <span>5-Day Migration Velocity &amp; Break Trend (T-4 to T0)</span>
+                <span class="muted small">Wave 1A-1C progression across pending settlements and corporate actions</span>
+            </h2>
+            <div class="trend-grid">
+                <div>
+                    
+    <svg viewBox="0 0 680 210" style="width:100%; height:auto; display:block;" role="img" aria-label="5-Day Migration Progress and Breaks Trend">
+        <line x1="44" y1="176.0" x2="636" y2="176.0" stroke="var(--border)" stroke-dasharray="3,3" stroke-width="1"/><text x="36" y="180.0" text-anchor="end" fill="var(--muted)" font-size="10">0%</text><line x1="44" y1="138.0" x2="636" y2="138.0" stroke="var(--border)" stroke-dasharray="3,3" stroke-width="1"/><text x="36" y="142.0" text-anchor="end" fill="var(--muted)" font-size="10">25%</text><line x1="44" y1="100.0" x2="636" y2="100.0" stroke="var(--border)" stroke-dasharray="3,3" stroke-width="1"/><text x="36" y="104.0" text-anchor="end" fill="var(--muted)" font-size="10">50%</text><line x1="44" y1="62.0" x2="636" y2="62.0" stroke="var(--border)" stroke-dasharray="3,3" stroke-width="1"/><text x="36" y="66.0" text-anchor="end" fill="var(--muted)" font-size="10">75%</text><line x1="44" y1="24.0" x2="636" y2="24.0" stroke="var(--border)" stroke-dasharray="3,3" stroke-width="1"/><text x="36" y="28.0" text-anchor="end" fill="var(--muted)" font-size="10">100%</text>
+        <rect x="30.0" y="129.2" width="28" height="46.8" rx="3" fill="var(--blue-bg)" stroke="var(--blue)" stroke-width="1"/><text x="44.0" y="124.2" text-anchor="middle" fill="var(--blue)" font-size="10" font-weight="700">4 brk</text><rect x="178.0" y="82.5" width="28" height="93.5" rx="3" fill="var(--blue-bg)" stroke="var(--blue)" stroke-width="1"/><text x="192.0" y="77.5" text-anchor="middle" fill="var(--blue)" font-size="10" font-weight="700">8 brk</text><rect x="326.0" y="70.8" width="28" height="105.2" rx="3" fill="var(--blue-bg)" stroke="var(--blue)" stroke-width="1"/><text x="340.0" y="65.8" text-anchor="middle" fill="var(--blue)" font-size="10" font-weight="700">9 brk</text><rect x="474.0" y="47.4" width="28" height="128.6" rx="3" fill="var(--blue-bg)" stroke="var(--blue)" stroke-width="1"/><text x="488.0" y="42.4" text-anchor="middle" fill="var(--blue)" font-size="10" font-weight="700">11 brk</text><rect x="622.0" y="47.4" width="28" height="128.6" rx="3" fill="var(--blue-bg)" stroke="var(--blue)" stroke-width="1"/><text x="636.0" y="42.4" text-anchor="middle" fill="var(--blue)" font-size="10" font-weight="700">11 brk</text>
+        <polyline fill="none" stroke="var(--ig-red)" stroke-width="2.5" points="44.0,145.6 192.0,115.2 340.0,100.0 488.0,89.8 636.0,79.8"/>
+        <circle cx="44.0" cy="145.6" r="4.5" fill="var(--ig-red)" stroke="var(--card)" stroke-width="2"/><text x="44.0" y="135.6" text-anchor="middle" fill="var(--text)" font-size="10.5" font-weight="700">20.0%</text><circle cx="192.0" cy="115.2" r="4.5" fill="var(--ig-red)" stroke="var(--card)" stroke-width="2"/><text x="192.0" y="105.2" text-anchor="middle" fill="var(--text)" font-size="10.5" font-weight="700">40.0%</text><circle cx="340.0" cy="100.0" r="4.5" fill="var(--ig-red)" stroke="var(--card)" stroke-width="2"/><text x="340.0" y="90.0" text-anchor="middle" fill="var(--text)" font-size="10.5" font-weight="700">50.0%</text><circle cx="488.0" cy="89.8" r="4.5" fill="var(--ig-red)" stroke="var(--card)" stroke-width="2"/><text x="488.0" y="79.8" text-anchor="middle" fill="var(--text)" font-size="10.5" font-weight="700">56.7%</text><circle cx="636.0" cy="79.8" r="4.5" fill="var(--ig-red)" stroke="var(--card)" stroke-width="2"/><text x="636.0" y="69.8" text-anchor="middle" fill="var(--text)" font-size="10.5" font-weight="700">63.3%</text>
+        <text x="44.0" y="200" text-anchor="middle" fill="var(--muted)" font-size="10.5" class="mono">11-20</text><text x="192.0" y="200" text-anchor="middle" fill="var(--muted)" font-size="10.5" class="mono">11-23</text><text x="340.0" y="200" text-anchor="middle" fill="var(--muted)" font-size="10.5" class="mono">11-24</text><text x="488.0" y="200" text-anchor="middle" fill="var(--muted)" font-size="10.5" class="mono">11-25</text><text x="636.0" y="200" text-anchor="middle" fill="var(--muted)" font-size="10.5" class="mono">11-26</text>
+    </svg>
+    
+                    <div class="legend">
+                        <span><span class="legend-dot" style="background:var(--ig-red);"></span>% Positions Migrated</span>
+                        <span><span class="legend-dot" style="background:var(--blue-bg); border:1px solid var(--blue);"></span>Open Migration Breaks</span>
+                    </div>
+                </div>
+                <div>
+                    <table>
+                        <thead>
+                            <tr>
+                                <th>Date</th>
+                                <th>Wave</th>
+                                <th class="num">Migrated</th>
+                                <th class="num">Breaks</th>
+                                <th class="num">FOP Pend</th>
+                                <th class="num">Shortfall</th>
+                                <th>Key Operational Event</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            
+        <tr>
+            <td class="mono small"><strong>2026-11-20</strong></td>
+            <td class="small">Wave 1A (UK Core)</td>
+            <td class="num mono">20.0%</td>
+            <td class="num mono">4</td>
+            <td class="num mono">2</td>
+            <td class="num mono">£0.00</td>
+            <td class="small muted">Wave 1A FOP initiated; 2 residual dividend tails flagged on Legacy</td>
+        </tr>
+        
+        <tr>
+            <td class="mono small"><strong>2026-11-23</strong></td>
+            <td class="small">Wave 1B (US Tech)</td>
+            <td class="num mono">40.0%</td>
+            <td class="num mono">8</td>
+            <td class="num mono">4</td>
+            <td class="num mono">£0.00</td>
+            <td class="small muted">DGE &amp; TSLA 10:1 reverse split Ex-Date; AZN &amp; MSFT MT548 REJT</td>
+        </tr>
+        
+        <tr>
+            <td class="mono small"><strong>2026-11-24</strong></td>
+            <td class="small">Wave 1C (EU Core)</td>
+            <td class="num mono">50.0%</td>
+            <td class="num mono">9</td>
+            <td class="num mono">5</td>
+            <td class="num mono">£0.00</td>
+            <td class="small muted">AAPL FOP crosses dividend Ex-Date (Market Claim triggered)</td>
+        </tr>
+        
+        <tr>
+            <td class="mono small"><strong>2026-11-25</strong></td>
+            <td class="small">Wave 1C Settlement</td>
+            <td class="num mono">56.7%</td>
+            <td class="num mono">11</td>
+            <td class="num mono">4</td>
+            <td class="num mono">£17,190.55</td>
+            <td class="small muted">ULVR &amp; NVDA settled short at New Custodian (CASS 6.6.54R T+0 triggered)</td>
+        </tr>
+        
+        <tr>
+            <td class="mono small"><strong>2026-11-26</strong></td>
+            <td class="small">Pre-Wave 2 Gate</td>
+            <td class="num mono">63.3%</td>
+            <td class="num mono">11</td>
+            <td class="num mono">3</td>
+            <td class="num mono">£17,190.55</td>
+            <td class="small muted">BATS ICRC break (-150u); BP frozen at Legacy for Scrip Dividend</td>
+        </tr>
+        
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+        </div>
 
         <div class="two-col">
             <div class="panel" style="margin-bottom:0;">
@@ -453,31 +556,31 @@
                 
         <div class="gate-row">
             <span class="gate-pill gate-fail">FAIL</span>
-            <span class="gate-title">Zero <span class="ref-link" title="View ICRC in Reference Glossary" onclick="jumpToGlossary('ICRC')">ICRC</span> Internal Record Breaks (<span class="ref-link" title="View CASS 6.6.11R in Reference Glossary" onclick="jumpToGlossary('CASS 6.6.11R')">CASS 6.6.11R</span>)</span>
+            <span class="gate-title">Zero <span class="ref-link" title="View ICRC in Reference Glossary" onclick="event.stopPropagation(); jumpToGlossary('ICRC')">ICRC</span> Internal Record Breaks (<span class="ref-link" title="View CASS 6.6.11R in Reference Glossary" onclick="event.stopPropagation(); jumpToGlossary('CASS 6.6.11R')">CASS 6.6.11R</span>)</span>
             <span class="gate-detail">1 open break(s)</span>
         </div>
         
         <div class="gate-row">
             <span class="gate-pill gate-fail">FAIL</span>
-            <span class="gate-title">Zero Unexplained Shortfalls (<span class="ref-link" title="View CASS 6.6.54R in Reference Glossary" onclick="jumpToGlossary('CASS 6.6.54R')">CASS 6.6.54R</span>)</span>
+            <span class="gate-title">Zero Unexplained Shortfalls (<span class="ref-link" title="View CASS 6.6.54R in Reference Glossary" onclick="event.stopPropagation(); jumpToGlossary('CASS 6.6.54R')">CASS 6.6.54R</span>)</span>
             <span class="gate-detail">2 shortfall(s) / £17,190.55</span>
         </div>
         
         <div class="gate-row">
             <span class="gate-pill gate-fail">FAIL</span>
-            <span class="gate-title">Zero Securities Remaining at Legacy Custodian (<span class="ref-link" title="View MT535 in Reference Glossary" onclick="jumpToGlossary('MT535')">MT535</span>)</span>
+            <span class="gate-title">Zero Securities Remaining at Legacy Custodian (<span class="ref-link" title="View MT535 in Reference Glossary" onclick="event.stopPropagation(); jumpToGlossary('MT535')">MT535</span>)</span>
             <span class="gate-detail">8 instrument(s) still at Legacy</span>
         </div>
         
         <div class="gate-row">
             <span class="gate-pill gate-fail">FAIL</span>
-            <span class="gate-title">Zero Residual Cash / Income Tails at Legacy (<span class="ref-link" title="View CASS 7 in Reference Glossary" onclick="jumpToGlossary('CASS 7')">CASS 7</span>)</span>
+            <span class="gate-title">Zero Residual Cash / Income Tails at Legacy (<span class="ref-link" title="View CASS 7 in Reference Glossary" onclick="event.stopPropagation(); jumpToGlossary('CASS 7')">CASS 7</span>)</span>
             <span class="gate-detail">2 residual cash tail(s)</span>
         </div>
         
             </div>
             <div class="panel" style="margin-bottom:0;">
-                <h2><span class="ref-link" title="View CASS 6.6.54R in Reference Glossary" onclick="jumpToGlossary('CASS 6.6.54R')">CASS 6.6.54R</span> Shortfall Funding Instruction (T+0)</h2>
+                <h2><span class="ref-link" title="View CASS 6.6.54R in Reference Glossary" onclick="event.stopPropagation(); jumpToGlossary('CASS 6.6.54R')">CASS 6.6.54R</span> Shortfall Funding Instruction (T+0)</h2>
                 <table>
                     <thead>
                         <tr>
@@ -529,9 +632,9 @@
             </div>
         </div>
 
-        <div class="panel">
+        <div class="panel" id="breakLogPanel">
             <h2>
-                <span>Single Migration Break Log (<span class="ref-link" title="View CASS 6.6.37R in Reference Glossary" onclick="jumpToGlossary('CASS 6.6.37R')">CASS 6.6.37R</span>)</span>
+                <span>Single Migration Break Log (<span class="ref-link" title="View CASS 6.6.37R in Reference Glossary" onclick="event.stopPropagation(); jumpToGlossary('CASS 6.6.37R')">CASS 6.6.37R</span>)</span>
                 <span class="muted small" id="breakCountLabel">Showing 11 of 11 breaks</span>
             </h2>
 
@@ -581,6 +684,7 @@
                     <option value="FOP_IN_TRANSIT">FOP_IN_TRANSIT</option>
                     <option value="RESIDUAL_INCOME">RESIDUAL_INCOME</option>
                 </select>
+                <button class="btn-xs" onclick="focusBreakLog('ALL')">Reset Filters</button>
             </div>
 
             <table id="breakTable">
@@ -797,7 +901,7 @@
     <section id="tab-icrc" class="tab-pane">
         <div class="panel">
             <h2>
-                <span>Internal Custody Record Check (<span class="ref-link" title="View CASS 6.6.11R in Reference Glossary" onclick="jumpToGlossary('CASS 6.6.11R')">CASS 6.6.11R</span> / <span class="ref-link" title="View CASS 6.6.14R in Reference Glossary" onclick="jumpToGlossary('CASS 6.6.14R')">CASS 6.6.14R</span>)</span>
+                <span>Internal Custody Record Check (<span class="ref-link" title="View CASS 6.6.11R in Reference Glossary" onclick="event.stopPropagation(); jumpToGlossary('CASS 6.6.11R')">CASS 6.6.11R</span> / <span class="ref-link" title="View CASS 6.6.14R in Reference Glossary" onclick="event.stopPropagation(); jumpToGlossary('CASS 6.6.14R')">CASS 6.6.14R</span>)</span>
                 <span class="muted small">Strictly Client Ledger vs Internal Depot (zero custodian input)</span>
             </h2>
             <div class="filters">
@@ -808,7 +912,7 @@
             <table id="icrcTable">
                 <thead>
                     <tr>
-                        <th><span class="ref-link" title="View ISIN in Reference Glossary" onclick="jumpToGlossary('ISIN')">ISIN</span></th>
+                        <th><span class="ref-link" title="View ISIN in Reference Glossary" onclick="event.stopPropagation(); jumpToGlossary('ISIN')">ISIN</span></th>
                         <th>Ticker</th>
                         <th>Mkt</th>
                         <th class="num">Client Ledger Total</th>
@@ -1157,7 +1261,7 @@
         <div class="panel">
             <h2>
                 <span>Underlying Client Sub-Ledger (client_ledger.csv)</span>
-                <span class="muted small">Individual client positions backing the <span class="ref-link" title="View Omnibus in Reference Glossary" onclick="jumpToGlossary('Omnibus')">Omnibus</span> depot</span>
+                <span class="muted small">Individual client positions backing the <span class="ref-link" title="View Omnibus in Reference Glossary" onclick="event.stopPropagation(); jumpToGlossary('Omnibus')">Omnibus</span> depot</span>
             </h2>
             <div class="filters">
                 <input type="text" id="clientSearch" placeholder="Filter by ISIN, Ticker, or Client ID (e.g. GB0002875804)..." oninput="filterClientTable()">
@@ -3690,12 +3794,17 @@
     <section id="tab-dual" class="tab-pane">
         <div class="panel">
             <h2>
-                <span>Dual External Custody Reconciliation Source (<span class="ref-link" title="View CASS 6.6.37R in Reference Glossary" onclick="jumpToGlossary('CASS 6.6.37R')">CASS 6.6.37R</span>)</span>
-                <span class="muted small">Internal Depot vs (Legacy <span class="ref-link" title="View MT535 in Reference Glossary" onclick="jumpToGlossary('MT535')">MT535</span> + New <span class="ref-link" title="View MT535 in Reference Glossary" onclick="jumpToGlossary('MT535')">MT535</span>)</span>
+                <span>Dual External Custody Reconciliation Source (<span class="ref-link" title="View CASS 6.6.37R in Reference Glossary" onclick="event.stopPropagation(); jumpToGlossary('CASS 6.6.37R')">CASS 6.6.37R</span>)</span>
+                <span class="muted small" id="dualCountLabel">Internal Depot vs (Legacy <span class="ref-link" title="View MT535 in Reference Glossary" onclick="event.stopPropagation(); jumpToGlossary('MT535')">MT535</span> + New <span class="ref-link" title="View MT535 in Reference Glossary" onclick="event.stopPropagation(); jumpToGlossary('MT535')">MT535</span>)</span>
             </h2>
             <div class="filters">
-                <input type="text" id="dualSearch" placeholder="Filter by ISIN, Ticker, or Market (e.g. DGE, ULVR)..." oninput="filterSimpleTable('dualTable', 'dualSearch')">
-                <button class="btn-xs" onclick="document.getElementById('dualSearch').value=''; filterSimpleTable('dualTable','dualSearch');">Reset</button>
+                <input type="text" id="dualSearch" placeholder="Filter by ISIN, Ticker, or Market (e.g. DGE, ULVR)..." oninput="filterDualTable()">
+                <select id="dualStatusFilter" onchange="filterDualTable()">
+                    <option value="ALL">All Positions</option>
+                    <option value="MIGRATED">Migrated to New Custodian Only (19)</option>
+                    <option value="NOT_MIGRATED">Not Yet at New Custodian</option>
+                </select>
+                <button class="btn-xs" onclick="document.getElementById('dualSearch').value=''; document.getElementById('dualStatusFilter').value='ALL'; filterDualTable();">Reset</button>
             </div>
             <table id="dualTable">
                 <thead>
@@ -3714,7 +3823,7 @@
                 </thead>
                 <tbody>
                     
-        <tr class="row-highlight-amber" data-search="US0378331005 AAPL US">
+        <tr class="row-highlight-amber" data-migrated="no" data-search="US0378331005 AAPL US">
             <td class="mono">US0378331005</td>
             <td><strong>AAPL</strong></td>
             <td>US</td>
@@ -3727,7 +3836,7 @@
             <td class="num mono">£215,247.00</td>
         </tr>
         
-        <tr class="" data-search="FR0000120073 AI EU">
+        <tr class="" data-migrated="yes" data-search="FR0000120073 AI EU">
             <td class="mono">FR0000120073</td>
             <td><strong>AI</strong></td>
             <td>EU</td>
@@ -3740,7 +3849,7 @@
             <td class="num mono">£190,695.78</td>
         </tr>
         
-        <tr class="" data-search="NL0000235190 AIR EU">
+        <tr class="" data-migrated="yes" data-search="NL0000235190 AIR EU">
             <td class="mono">NL0000235190</td>
             <td><strong>AIR</strong></td>
             <td>EU</td>
@@ -3753,7 +3862,7 @@
             <td class="num mono">£172,607.40</td>
         </tr>
         
-        <tr class="" data-search="DE0008404005 ALV EU">
+        <tr class="" data-migrated="yes" data-search="DE0008404005 ALV EU">
             <td class="mono">DE0008404005</td>
             <td><strong>ALV</strong></td>
             <td>EU</td>
@@ -3766,7 +3875,7 @@
             <td class="num mono">£485,309.11</td>
         </tr>
         
-        <tr class="" data-search="US0231351067 AMZN US">
+        <tr class="" data-migrated="no" data-search="US0231351067 AMZN US">
             <td class="mono">US0231351067</td>
             <td><strong>AMZN</strong></td>
             <td>US</td>
@@ -3779,7 +3888,7 @@
             <td class="num mono">£458,188.80</td>
         </tr>
         
-        <tr class="" data-search="NL0010273215 ASML EU">
+        <tr class="" data-migrated="yes" data-search="NL0010273215 ASML EU">
             <td class="mono">NL0010273215</td>
             <td><strong>ASML</strong></td>
             <td>EU</td>
@@ -3792,7 +3901,7 @@
             <td class="num mono">£1,493,992.80</td>
         </tr>
         
-        <tr class="" data-search="GB0009895292 AZN UK">
+        <tr class="" data-migrated="no" data-search="GB0009895292 AZN UK">
             <td class="mono">GB0009895292</td>
             <td><strong>AZN</strong></td>
             <td>UK</td>
@@ -3805,7 +3914,7 @@
             <td class="num mono">£234,000.00</td>
         </tr>
         
-        <tr class="" data-search="GB0031348658 BARC UK">
+        <tr class="" data-migrated="yes" data-search="GB0031348658 BARC UK">
             <td class="mono">GB0031348658</td>
             <td><strong>BARC</strong></td>
             <td>UK</td>
@@ -3818,7 +3927,7 @@
             <td class="num mono">£3,842.50</td>
         </tr>
         
-        <tr class="" data-search="GB0002875804 BATS UK">
+        <tr class="" data-migrated="yes" data-search="GB0002875804 BATS UK">
             <td class="mono">GB0002875804</td>
             <td><strong>BATS</strong></td>
             <td>UK</td>
@@ -3831,7 +3940,7 @@
             <td class="num mono">£41,180.00</td>
         </tr>
         
-        <tr class="" data-search="GB0007980591 BP UK">
+        <tr class="" data-migrated="no" data-search="GB0007980591 BP UK">
             <td class="mono">GB0007980591</td>
             <td><strong>BP</strong></td>
             <td>UK</td>
@@ -3844,7 +3953,7 @@
             <td class="num mono">£7,677.50</td>
         </tr>
         
-        <tr class="row-highlight-amber" data-search="GB0002374006 DGE UK">
+        <tr class="row-highlight-amber" data-migrated="no" data-search="GB0002374006 DGE UK">
             <td class="mono">GB0002374006</td>
             <td><strong>DGE</strong></td>
             <td>UK</td>
@@ -3857,7 +3966,7 @@
             <td class="num mono">£57,270.00</td>
         </tr>
         
-        <tr class="row-highlight-amber" data-search="GB00BN99RS01 DGE UK">
+        <tr class="row-highlight-amber" data-migrated="yes" data-search="GB00BN99RS01 DGE UK">
             <td class="mono">GB00BN99RS01</td>
             <td><strong>DGE</strong></td>
             <td>UK</td>
@@ -3870,7 +3979,7 @@
             <td class="num mono">£57,270.00</td>
         </tr>
         
-        <tr class="" data-search="DE0005557508 DTE EU">
+        <tr class="" data-migrated="yes" data-search="DE0005557508 DTE EU">
             <td class="mono">DE0005557508</td>
             <td><strong>DTE</strong></td>
             <td>EU</td>
@@ -3883,7 +3992,7 @@
             <td class="num mono">£23,677.09</td>
         </tr>
         
-        <tr class="" data-search="US02079K3059 GOOGL US">
+        <tr class="" data-migrated="yes" data-search="US02079K3059 GOOGL US">
             <td class="mono">US02079K3059</td>
             <td><strong>GOOGL</strong></td>
             <td>US</td>
@@ -3896,7 +4005,7 @@
             <td class="num mono">£222,769.65</td>
         </tr>
         
-        <tr class="" data-search="GB00BN7SWP63 GSK UK">
+        <tr class="" data-migrated="yes" data-search="GB00BN7SWP63 GSK UK">
             <td class="mono">GB00BN7SWP63</td>
             <td><strong>GSK</strong></td>
             <td>UK</td>
@@ -3909,7 +4018,7 @@
             <td class="num mono">£22,960.00</td>
         </tr>
         
-        <tr class="" data-search="GB0005405286 HSBA UK">
+        <tr class="" data-migrated="yes" data-search="GB0005405286 HSBA UK">
             <td class="mono">GB0005405286</td>
             <td><strong>HSBA</strong></td>
             <td>UK</td>
@@ -3922,7 +4031,7 @@
             <td class="num mono">£9,017.00</td>
         </tr>
         
-        <tr class="" data-search="US4781601046 JNJ US">
+        <tr class="" data-migrated="yes" data-search="US4781601046 JNJ US">
             <td class="mono">US4781601046</td>
             <td><strong>JNJ</strong></td>
             <td>US</td>
@@ -3935,7 +4044,7 @@
             <td class="num mono">£182,159.25</td>
         </tr>
         
-        <tr class="" data-search="US46625H1005 JPM US">
+        <tr class="" data-migrated="yes" data-search="US46625H1005 JPM US">
             <td class="mono">US46625H1005</td>
             <td><strong>JPM</strong></td>
             <td>US</td>
@@ -3948,7 +4057,7 @@
             <td class="num mono">£243,764.48</td>
         </tr>
         
-        <tr class="" data-search="FR0000121014 MC EU">
+        <tr class="" data-migrated="no" data-search="FR0000121014 MC EU">
             <td class="mono">FR0000121014</td>
             <td><strong>MC</strong></td>
             <td>EU</td>
@@ -3961,7 +4070,7 @@
             <td class="num mono">£837,763.20</td>
         </tr>
         
-        <tr class="" data-search="US30303M1027 META US">
+        <tr class="" data-migrated="yes" data-search="US30303M1027 META US">
             <td class="mono">US30303M1027</td>
             <td><strong>META</strong></td>
             <td>US</td>
@@ -3974,7 +4083,7 @@
             <td class="num mono">£936,583.50</td>
         </tr>
         
-        <tr class="" data-search="US5949181045 MSFT US">
+        <tr class="" data-migrated="no" data-search="US5949181045 MSFT US">
             <td class="mono">US5949181045</td>
             <td><strong>MSFT</strong></td>
             <td>US</td>
@@ -3987,7 +4096,7 @@
             <td class="num mono">£505,561.98</td>
         </tr>
         
-        <tr class="row-highlight-amber" data-search="US67066G1040 NVDA US">
+        <tr class="row-highlight-amber" data-migrated="yes" data-search="US67066G1040 NVDA US">
             <td class="mono">US67066G1040</td>
             <td><strong>NVDA</strong></td>
             <td>US</td>
@@ -4000,7 +4109,7 @@
             <td class="num mono">£218,430.96</td>
         </tr>
         
-        <tr class="" data-search="GB0007188757 RIO UK">
+        <tr class="" data-migrated="no" data-search="GB0007188757 RIO UK">
             <td class="mono">GB0007188757</td>
             <td><strong>RIO</strong></td>
             <td>UK</td>
@@ -4013,7 +4122,7 @@
             <td class="num mono">£67,404.00</td>
         </tr>
         
-        <tr class="" data-search="FR0000120578 SAN EU">
+        <tr class="" data-migrated="yes" data-search="FR0000120578 SAN EU">
             <td class="mono">FR0000120578</td>
             <td><strong>SAN</strong></td>
             <td>EU</td>
@@ -4026,7 +4135,7 @@
             <td class="num mono">£169,296.84</td>
         </tr>
         
-        <tr class="row-highlight-amber" data-search="DE0007164600 SAP EU">
+        <tr class="row-highlight-amber" data-migrated="no" data-search="DE0007164600 SAP EU">
             <td class="mono">DE0007164600</td>
             <td><strong>SAP</strong></td>
             <td>EU</td>
@@ -4039,7 +4148,7 @@
             <td class="num mono">£186,023.20</td>
         </tr>
         
-        <tr class="row-highlight-amber" data-search="GB00B03MLX29 SHEL UK">
+        <tr class="row-highlight-amber" data-migrated="no" data-search="GB00B03MLX29 SHEL UK">
             <td class="mono">GB00B03MLX29</td>
             <td><strong>SHEL</strong></td>
             <td>UK</td>
@@ -4052,7 +4161,7 @@
             <td class="num mono">£28,765.00</td>
         </tr>
         
-        <tr class="" data-search="DE0007236101 SIE EU">
+        <tr class="" data-migrated="no" data-search="DE0007236101 SIE EU">
             <td class="mono">DE0007236101</td>
             <td><strong>SIE</strong></td>
             <td>EU</td>
@@ -4065,7 +4174,7 @@
             <td class="num mono">£323,698.72</td>
         </tr>
         
-        <tr class="row-highlight-amber" data-search="US88160R1014 TSLA US">
+        <tr class="row-highlight-amber" data-migrated="no" data-search="US88160R1014 TSLA US">
             <td class="mono">US88160R1014</td>
             <td><strong>TSLA</strong></td>
             <td>US</td>
@@ -4078,7 +4187,7 @@
             <td class="num mono">£319,243.80</td>
         </tr>
         
-        <tr class="row-highlight-amber" data-search="US88160R9999 TSLA US">
+        <tr class="row-highlight-amber" data-migrated="yes" data-search="US88160R9999 TSLA US">
             <td class="mono">US88160R9999</td>
             <td><strong>TSLA</strong></td>
             <td>US</td>
@@ -4091,7 +4200,7 @@
             <td class="num mono">£319,243.80</td>
         </tr>
         
-        <tr class="" data-search="FR0000120271 TTE EU">
+        <tr class="" data-migrated="no" data-search="FR0000120271 TTE EU">
             <td class="mono">FR0000120271</td>
             <td><strong>TTE</strong></td>
             <td>EU</td>
@@ -4104,7 +4213,7 @@
             <td class="num mono">£68,475.24</td>
         </tr>
         
-        <tr class="row-highlight-amber" data-search="GB00B10RZP78 ULVR UK">
+        <tr class="row-highlight-amber" data-migrated="yes" data-search="GB00B10RZP78 ULVR UK">
             <td class="mono">GB00B10RZP78</td>
             <td><strong>ULVR</strong></td>
             <td>UK</td>
@@ -4117,7 +4226,7 @@
             <td class="num mono">£52,670.00</td>
         </tr>
         
-        <tr class="" data-search="US92826C8394 V US">
+        <tr class="" data-migrated="yes" data-search="US92826C8394 V US">
             <td class="mono">US92826C8394</td>
             <td><strong>V</strong></td>
             <td>US</td>
@@ -4136,8 +4245,8 @@
 
         <div class="panel">
             <h2>
-                <span>Legacy Residual Cash / Income Tails (<span class="ref-link" title="View CASS 7 in Reference Glossary" onclick="jumpToGlossary('CASS 7')">CASS 7</span> Interface)</span>
-                <span class="muted small">Production source: <span class="ref-link" title="View MT940 / MT950 in Reference Glossary" onclick="jumpToGlossary('MT940 / MT950')">MT940</span> / <span class="ref-link" title="View MT566 in Reference Glossary" onclick="jumpToGlossary('MT566')">MT566</span> (blocks Legacy account closure)</span>
+                <span>Legacy Residual Cash / Income Tails (<span class="ref-link" title="View CASS 7 in Reference Glossary" onclick="event.stopPropagation(); jumpToGlossary('CASS 7')">CASS 7</span> Interface)</span>
+                <span class="muted small">Production source: <span class="ref-link" title="View MT940 / MT950 in Reference Glossary" onclick="event.stopPropagation(); jumpToGlossary('MT940 / MT950')">MT940</span> / <span class="ref-link" title="View MT566 in Reference Glossary" onclick="event.stopPropagation(); jumpToGlossary('MT566')">MT566</span> (blocks Legacy account closure)</span>
             </h2>
             <table>
                 <thead>
@@ -4185,8 +4294,8 @@
     <section id="tab-mt537" class="tab-pane">
         <div class="panel">
             <h2>
-                <span>Open Settlement &amp; Migration Instructions (<span class="ref-link" title="View MT537 in Reference Glossary" onclick="jumpToGlossary('MT537')">MT537</span> / <span class="ref-link" title="View MT548 in Reference Glossary" onclick="jumpToGlossary('MT548')">MT548</span>)</span>
-                <span class="muted small">Includes <span class="ref-link" title="View FOP in Reference Glossary" onclick="jumpToGlossary('FOP')">FOP</span> PEND, <span class="ref-link" title="View SSI in Reference Glossary" onclick="jumpToGlossary('SSI')">SSI</span>/<span class="ref-link" title="View PSET in Reference Glossary" onclick="jumpToGlossary('PSET')">PSET</span> REJT, and future-dated <span class="ref-link" title="View DvP in Reference Glossary" onclick="jumpToGlossary('DvP')">DvP</span> MACH</span>
+                <span>Open Settlement &amp; Migration Instructions (<span class="ref-link" title="View MT537 in Reference Glossary" onclick="event.stopPropagation(); jumpToGlossary('MT537')">MT537</span> / <span class="ref-link" title="View MT548 in Reference Glossary" onclick="event.stopPropagation(); jumpToGlossary('MT548')">MT548</span>)</span>
+                <span class="muted small">Includes <span class="ref-link" title="View FOP in Reference Glossary" onclick="event.stopPropagation(); jumpToGlossary('FOP')">FOP</span> PEND, <span class="ref-link" title="View SSI in Reference Glossary" onclick="event.stopPropagation(); jumpToGlossary('SSI')">SSI</span>/<span class="ref-link" title="View PSET in Reference Glossary" onclick="event.stopPropagation(); jumpToGlossary('PSET')">PSET</span> REJT, and future-dated <span class="ref-link" title="View DvP in Reference Glossary" onclick="event.stopPropagation(); jumpToGlossary('DvP')">DvP</span> MACH</span>
             </h2>
             <div class="filters">
                 <input type="text" id="mt537Search" placeholder="Filter by ISIN, Ticker, Ref, or Status (PEND/REJT/MACH)..." oninput="filterSimpleTable('mt537Table', 'mt537Search')">
@@ -4232,7 +4341,7 @@
             <td class="mono small">2026-11-22</td>
             <td class="mono small">2026-11-23</td>
             <td><span class="pill pill-amber clickable-pill" title="View REJT in Glossary" onclick="jumpToGlossary('REJT')">REJT</span></td>
-            <td class="mono small"><span class="ref-link" title="View ICAG in Reference Glossary" onclick="jumpToGlossary('ICAG')">ICAG</span> / <span class="ref-link" title="View PSET in Reference Glossary" onclick="jumpToGlossary('PSET')">PSET</span> MISMATCH</td>
+            <td class="mono small"><span class="ref-link" title="View ICAG in Reference Glossary" onclick="event.stopPropagation(); jumpToGlossary('ICAG')">ICAG</span> / <span class="ref-link" title="View PSET in Reference Glossary" onclick="event.stopPropagation(); jumpToGlossary('PSET')">PSET</span> MISMATCH</td>
         </tr>
         
         <tr data-search="GB00B03MLX29 SHEL FOP-1003 PEND">
@@ -4271,7 +4380,7 @@
             <td class="mono small">2026-11-21</td>
             <td class="mono small">2026-11-22</td>
             <td><span class="pill pill-amber clickable-pill" title="View REJT in Glossary" onclick="jumpToGlossary('REJT')">REJT</span></td>
-            <td class="mono small"><span class="ref-link" title="View ICAG in Reference Glossary" onclick="jumpToGlossary('ICAG')">ICAG</span> / <span class="ref-link" title="View PSET in Reference Glossary" onclick="jumpToGlossary('PSET')">PSET</span> MISMATCH</td>
+            <td class="mono small"><span class="ref-link" title="View ICAG in Reference Glossary" onclick="event.stopPropagation(); jumpToGlossary('ICAG')">ICAG</span> / <span class="ref-link" title="View PSET in Reference Glossary" onclick="event.stopPropagation(); jumpToGlossary('PSET')">PSET</span> MISMATCH</td>
         </tr>
         
         <tr data-search="US02079K3059 GOOGL DVP-1006 MACH">
@@ -4292,15 +4401,133 @@
         </div>
     </section>
 
-    <!-- TAB 5: REFERENCE & GLOSSARY -->
+    <!-- TAB 5: CORPORATE ACTIONS LIFECYCLE -->
+    <section id="tab-ca" class="tab-pane">
+        <div class="panel">
+            <h2>
+                <span>Corporate Actions Migration Calendar (<span class="ref-link" title="View MT564 in Reference Glossary" onclick="event.stopPropagation(); jumpToGlossary('MT564')">MT564</span> / <span class="ref-link" title="View MT566 in Reference Glossary" onclick="event.stopPropagation(); jumpToGlossary('MT566')">MT566</span>)</span>
+                <span class="muted small">Lifecycle tracking across <span class="ref-link" title="View Ex-Date in Reference Glossary" onclick="event.stopPropagation(); jumpToGlossary('Ex-Date')">Ex-Date</span>, <span class="ref-link" title="View Record Date in Reference Glossary" onclick="event.stopPropagation(); jumpToGlossary('Record Date')">Record Date</span>, and <span class="ref-link" title="View Pay Date in Reference Glossary" onclick="event.stopPropagation(); jumpToGlossary('Pay Date')">Pay Date</span></span>
+            </h2>
+            <div class="filters">
+                <input type="text" id="caSearch" placeholder="Filter by Ticker, ISIN, Event Type, or Stage..." oninput="filterSimpleTable('caTable', 'caSearch')">
+                <button class="btn-xs" onclick="document.getElementById('caSearch').value=''; filterSimpleTable('caTable','caSearch');">Reset</button>
+            </div>
+            <table id="caTable">
+                <thead>
+                    <tr>
+                        <th>CA Ref</th>
+                        <th>Instrument</th>
+                        <th>Mkt</th>
+                        <th>Event Type</th>
+                        <th><span class="ref-link" title="View Ex-Date in Reference Glossary" onclick="event.stopPropagation(); jumpToGlossary('Ex-Date')">Ex-Date</span></th>
+                        <th><span class="ref-link" title="View Record Date in Reference Glossary" onclick="event.stopPropagation(); jumpToGlossary('Record Date')">Record Date</span></th>
+                        <th><span class="ref-link" title="View Pay Date in Reference Glossary" onclick="event.stopPropagation(); jumpToGlossary('Pay Date')">Pay Date</span></th>
+                        <th>Migration Stage</th>
+                        <th>CASS Impact</th>
+                        <th>Operational Details</th>
+                        <th>Action</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    
+        <tr data-search="CA-2026-01 GB0002374006 DGE REVERSE_SPLIT_10_1 POST_PAY_MAPPING_GAP">
+            <td class="mono"><strong>CA-2026-01</strong></td>
+            <td><strong>DGE</strong><br><span class="muted small mono">GB0002374006</span></td>
+            <td>UK</td>
+            <td class="small"><strong><span class="ref-link" title="View Reverse Split in Reference Glossary" onclick="event.stopPropagation(); jumpToGlossary('Reverse Split')">REVERSE_SPLIT (10:1)</span></strong></td>
+            <td class="mono small">2026-11-23</td>
+            <td class="mono small">2026-11-24</td>
+            <td class="mono small">2026-11-26</td>
+            <td><span class="pill pill-purple">POST_PAY_MAPPING_GAP</span></td>
+            <td class="small">CASS 6.6.37R (ISIN Mismatch)</td>
+            <td class="small">New Custodian booked GB00BN99RS01 (230u); internal depot still holds old ISIN (2,300u).</td>
+            <td><button class="btn-xs" onclick="drillDown('tab-dual', 'DGE')">Inspect</button></td>
+        </tr>
+        
+        <tr data-search="CA-2026-02 US88160R1014 TSLA REVERSE_SPLIT_10_1 POST_PAY_MAPPING_GAP">
+            <td class="mono"><strong>CA-2026-02</strong></td>
+            <td><strong>TSLA</strong><br><span class="muted small mono">US88160R1014</span></td>
+            <td>US</td>
+            <td class="small"><strong><span class="ref-link" title="View Reverse Split in Reference Glossary" onclick="event.stopPropagation(); jumpToGlossary('Reverse Split')">REVERSE_SPLIT (10:1)</span></strong></td>
+            <td class="mono small">2026-11-23</td>
+            <td class="mono small">2026-11-24</td>
+            <td class="mono small">2026-11-26</td>
+            <td><span class="pill pill-purple">POST_PAY_MAPPING_GAP</span></td>
+            <td class="small">CASS 6.6.37R / CASS 7 (Fractions)</td>
+            <td class="small">New Custodian booked US88160R9999 (120u); verify fractional cash-in-lieu on MT566.</td>
+            <td><button class="btn-xs" onclick="drillDown('tab-dual', 'TSLA')">Inspect</button></td>
+        </tr>
+        
+        <tr data-search="CA-2026-03 GB0005405286 HSBA CASH_DIVIDEND RESIDUAL_TAIL_AT_LEGACY">
+            <td class="mono"><strong>CA-2026-03</strong></td>
+            <td><strong>HSBA</strong><br><span class="muted small mono">GB0005405286</span></td>
+            <td>UK</td>
+            <td class="small"><strong>CASH_DIVIDEND</strong></td>
+            <td class="mono small">2026-11-05</td>
+            <td class="mono small">2026-11-06</td>
+            <td class="mono small">2026-11-15</td>
+            <td><span class="pill pill-gray">RESIDUAL_TAIL_AT_LEGACY</span></td>
+            <td class="small">CASS 7 Sweep Required</td>
+            <td class="small">£142.80 dividend paid onto Legacy cash account post-FOP migration; blocks exit.</td>
+            <td><button class="btn-xs" onclick="drillDown('tab-dual', 'HSBA')">Inspect</button></td>
+        </tr>
+        
+        <tr data-search="CA-2026-04 NL0010273215 ASML CASH_DIVIDEND RESIDUAL_TAIL_AT_LEGACY">
+            <td class="mono"><strong>CA-2026-04</strong></td>
+            <td><strong>ASML</strong><br><span class="muted small mono">NL0010273215</span></td>
+            <td>EU</td>
+            <td class="small"><strong>CASH_DIVIDEND</strong></td>
+            <td class="mono small">2026-11-05</td>
+            <td class="mono small">2026-11-06</td>
+            <td class="mono small">2026-11-15</td>
+            <td><span class="pill pill-gray">RESIDUAL_TAIL_AT_LEGACY</span></td>
+            <td class="small">CASS 7 Sweep Required</td>
+            <td class="small">€96.50 dividend paid onto Legacy cash account post-FOP migration; blocks exit.</td>
+            <td><button class="btn-xs" onclick="drillDown('tab-dual', 'ASML')">Inspect</button></td>
+        </tr>
+        
+        <tr data-search="CA-2026-05 US0378331005 AAPL CASH_DIVIDEND_MARKET_CLAIM IN_FLIGHT_MARKET_CLAIM">
+            <td class="mono"><strong>CA-2026-05</strong></td>
+            <td><strong>AAPL</strong><br><span class="muted small mono">US0378331005</span></td>
+            <td>US</td>
+            <td class="small"><strong>CASH_DIVIDEND (<span class="ref-link" title="View Market Claim in Reference Glossary" onclick="event.stopPropagation(); jumpToGlossary('Market Claim')">Market Claim</span>)</strong></td>
+            <td class="mono small">2026-11-24</td>
+            <td class="mono small">2026-11-25</td>
+            <td class="mono small">2026-12-02</td>
+            <td><span class="pill pill-blue">IN_FLIGHT_MARKET_CLAIM</span></td>
+            <td class="small">Pending Settlement Claim (DTC)</td>
+            <td class="small">FOP-1004 in-transit across Record Date; DTC auto-claim tracks entitlement to New Custodian.</td>
+            <td><button class="btn-xs" onclick="drillDown('tab-mt537', 'AAPL')">Inspect</button></td>
+        </tr>
+        
+        <tr data-search="CA-2026-06 GB0007980591 BP SCRIP_DIVIDEND_OPTIONAL MIGRATION_FROZEN_AT_LEGACY">
+            <td class="mono"><strong>CA-2026-06</strong></td>
+            <td><strong>BP</strong><br><span class="muted small mono">GB0007980591</span></td>
+            <td>UK</td>
+            <td class="small"><strong><span class="ref-link" title="View Scrip Dividend in Reference Glossary" onclick="event.stopPropagation(); jumpToGlossary('Scrip Dividend')">SCRIP_DIVIDEND (Optional)</span></strong></td>
+            <td class="mono small">2026-11-25</td>
+            <td class="mono small">2026-11-26</td>
+            <td class="mono small">2026-12-04</td>
+            <td><span class="pill pill-amber">MIGRATION_FROZEN_AT_LEGACY</span></td>
+            <td class="small">Controlled Wave 2 Hold</td>
+            <td class="small">Client election window open; FOP intentionally held at Legacy until post-Pay Date.</td>
+            <td><button class="btn-xs" onclick="drillDown('tab-dual', 'BP')">Inspect</button></td>
+        </tr>
+        
+                </tbody>
+            </table>
+        </div>
+    </section>
+
+    <!-- TAB 6: REFERENCE & GLOSSARY -->
     <section id="tab-glossary" class="tab-pane">
         <div class="panel">
             <h2>
-                <span>Quick Reference Search (ISO 15022, ISO 20022, FCA CASS 6 / 7)</span>
+                <span>Quick Reference Search (ISO 15022, ISO 20022, FCA CASS 6 / 7, Corporate Actions)</span>
                 <span class="muted small">Click any dotted code across the dashboard to jump directly here</span>
             </h2>
             <div class="filters" style="margin-bottom:0;">
-                <input type="text" id="glossarySearch" placeholder="Search code, rule, or acronym (e.g. MT537, semt.018, CASS 6.6.54R, PSET)..." oninput="filterGlossary()">
+                <input type="text" id="glossarySearch" placeholder="Search code, rule, or CA term (e.g. MT537, semt.018, CASS 6.6.54R, Market Claim)..." oninput="filterGlossary()">
                 <button class="btn-xs" onclick="clearGlossaryFilter()">Show All</button>
             </div>
         </div>
@@ -4310,10 +4537,10 @@
                 <span>1. SWIFT ISO 15022 (MT) &amp; ISO 20022 Message Mapping</span>
                 <span class="muted small">Core custody, settlement, corporate action, and cash messages</span>
             </h2>
-            <table id="glossaryMtTable">
+            <table>
                 <thead>
                     <tr>
-                        <th style="width:140px;">ISO 15022 (MT)</th>
+                        <th style="width:150px;">ISO 15022 (MT)</th>
                         <th style="width:120px;">ISO 20022</th>
                         <th style="width:240px;">Message Name</th>
                         <th>Role in Custody Migration</th>
@@ -4386,10 +4613,10 @@
                 <span>2. Settlement Status &amp; Reason Codes (ISO 15022)</span>
                 <span class="muted small">MT548 / sese.024 statuses and rejection qualifiers</span>
             </h2>
-            <table id="glossaryStatusTable">
+            <table>
                 <thead>
                     <tr>
-                        <th style="width:140px;">Code</th>
+                        <th style="width:150px;">Code</th>
                         <th style="width:180px;">Source</th>
                         <th style="width:200px;">Meaning</th>
                         <th>Operational Action</th>
@@ -4441,10 +4668,10 @@
                 <span>3. FCA CASS Rules &amp; Custody Acronyms</span>
                 <span class="muted small">UK regulatory framework and omnibus share dealing terminology</span>
             </h2>
-            <table id="glossaryCassTable">
+            <table>
                 <thead>
                     <tr>
-                        <th style="width:140px;">Rule / Term</th>
+                        <th style="width:150px;">Rule / Term</th>
                         <th style="width:180px;">Category</th>
                         <th style="width:240px;">Full Name</th>
                         <th>Practical Meaning &amp; Control Impact</th>
@@ -4546,6 +4773,75 @@
                 </tbody>
             </table>
         </div>
+
+        <div class="panel">
+            <h2>
+                <span>4. Corporate Actions Terminology</span>
+                <span class="muted small">Key dates, mandatory/voluntary events, and settlement claims</span>
+            </h2>
+            <table>
+                <thead>
+                    <tr>
+                        <th style="width:150px;">Term</th>
+                        <th style="width:180px;">Category</th>
+                        <th style="width:240px;">Full Name</th>
+                        <th>Impact on Custody Migration &amp; CASS</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    
+        <tr class="glossary-row" data-term="Ex-Date" data-search="Ex-Date CA Lifecycle Date Ex-Dividend / Ex-Entitlement Date First trading day on which a security trades without the corporate action entitlement. FOP transfers crossing Ex-Date require careful tracking.">
+            <td class="mono"><strong>Ex-Date</strong></td>
+            <td><span class="pill pill-purple">CA Lifecycle Date</span></td>
+            <td><strong>Ex-Dividend / Ex-Entitlement Date</strong></td>
+            <td class="small">First trading day on which a security trades without the corporate action entitlement. FOP transfers crossing Ex-Date require careful tracking.</td>
+        </tr>
+        
+        <tr class="glossary-row" data-term="Record Date" data-search="Record Date CA Lifecycle Date Entitlement Snapshot Date Cut-off date on which the CSD/issuer determines which custodian holds the stock and therefore receives the dividend or split entitlement.">
+            <td class="mono"><strong>Record Date</strong></td>
+            <td><span class="pill pill-purple">CA Lifecycle Date</span></td>
+            <td><strong>Entitlement Snapshot Date</strong></td>
+            <td class="small">Cut-off date on which the CSD/issuer determines which custodian holds the stock and therefore receives the dividend or split entitlement.</td>
+        </tr>
+        
+        <tr class="glossary-row" data-term="Pay Date" data-search="Pay Date CA Lifecycle Date Payment / Distribution Date Date on which cash dividends or new post-split shares are credited to the custodian account (confirmed via MT566).">
+            <td class="mono"><strong>Pay Date</strong></td>
+            <td><span class="pill pill-purple">CA Lifecycle Date</span></td>
+            <td><strong>Payment / Distribution Date</strong></td>
+            <td class="small">Date on which cash dividends or new post-split shares are credited to the custodian account (confirmed via MT566).</td>
+        </tr>
+        
+        <tr class="glossary-row" data-term="Reverse Split" data-search="Reverse Split Mandatory CA Share Consolidation (e.g. 10:1) Reduces share count by a fixed ratio and increases price proportionally, typically issuing a new ISIN. Creates CA_ISIN_MISMATCH if internal static data lags.">
+            <td class="mono"><strong>Reverse Split</strong></td>
+            <td><span class="pill pill-purple">Mandatory CA</span></td>
+            <td><strong>Share Consolidation (e.g. 10:1)</strong></td>
+            <td class="small">Reduces share count by a fixed ratio and increases price proportionally, typically issuing a new ISIN. Creates CA_ISIN_MISMATCH if internal static data lags.</td>
+        </tr>
+        
+        <tr class="glossary-row" data-term="Market Claim" data-search="Market Claim CA / Settlement CSD Entitlement Claim Automated or bilateral adjustment redirecting a dividend/entitlement when a pending FOP or DvP instruction settles after Record Date.">
+            <td class="mono"><strong>Market Claim</strong></td>
+            <td><span class="pill pill-purple">CA / Settlement</span></td>
+            <td><strong>CSD Entitlement Claim</strong></td>
+            <td class="small">Automated or bilateral adjustment redirecting a dividend/entitlement when a pending FOP or DvP instruction settles after Record Date.</td>
+        </tr>
+        
+        <tr class="glossary-row" data-term="Scrip Dividend" data-search="Scrip Dividend Voluntary CA Optional Stock vs Cash Dividend Corporate action allowing shareholders to elect new shares instead of cash. Best practice: freeze FOP migration at Legacy until post-Pay Date.">
+            <td class="mono"><strong>Scrip Dividend</strong></td>
+            <td><span class="pill pill-purple">Voluntary CA</span></td>
+            <td><strong>Optional Stock vs Cash Dividend</strong></td>
+            <td class="small">Corporate action allowing shareholders to elect new shares instead of cash. Best practice: freeze FOP migration at Legacy until post-Pay Date.</td>
+        </tr>
+        
+        <tr class="glossary-row" data-term="Fractional Entitlement" data-search="Fractional Entitlement CA Edge Case Cash-in-Lieu of Fractional Shares When a reverse split produces non-integer shares per client, custodians pay cash-in-lieu (MT566), creating a CASS 6 to CASS 7 reconciliation touchpoint.">
+            <td class="mono"><strong>Fractional Entitlement</strong></td>
+            <td><span class="pill pill-purple">CA Edge Case</span></td>
+            <td><strong>Cash-in-Lieu of Fractional Shares</strong></td>
+            <td class="small">When a reverse split produces non-integer shares per client, custodians pay cash-in-lieu (MT566), creating a CASS 6 to CASS 7 reconciliation touchpoint.</td>
+        </tr>
+        
+                </tbody>
+            </table>
+        </div>
     </section>
 
     <footer>
@@ -4577,7 +4873,23 @@
 </div>
 
 <script>
-const PLAYBOOK = {"ICRC-GB0002875804": {"title": "ICRC Internal Record Break: BATS (GB0002875804)", "rule": "CASS 6.6.11R", "rule_label": "FCA CASS 6.6.11R / 6.6.14R / 6.6.54R", "related_terms": ["CASS 6.6.11R", "CASS 6.6.14R", "CASS 6.6.54R", "ICRC", "CF10a"], "owner": "Finance Systems (Escalation: CASS Oversight / CF10a)", "impact": "Potential T+0 Precautionary Funding: \u00a34,260.00 (150 units at T-1 close)", "summary": "Client sub-ledger shows 1,600 units while internal omnibus depot holds 1,450 units (variance: -150). External dual recon shows zero variance because New Custodian matches the depot (1,450). ICRC alone does not prove which internal ledger is wrong.", "hypotheses": ["Hypothesis A (Client Ledger Error): Duplicate client trade posting or missed reversal in client_ledger. True client entitlement is 1,450 units. Custodian holds 1,450. Result: Zero shortfall, no T+0 cash required.", "Hypothesis B (Depot / Settlement Gap): Clients genuinely bought 1,600 units, but 150 units failed to book into internal depot and were never settled at custodian. Result: Real custody shortfall of \u00a34,260.00."], "steps": ["1. Finance Systems to run trade-to-ledger audit on affected client accounts before T+0 Treasury cut-off.", "2. Conservative CASS 6.6.54R Rule: If root cause is not proven to be Hypothesis A before cut-off, instruct Treasury to segregate \u00a34,260.00 of firm cash into Client Money bank account on T+0.", "3. Once resolved, post permanent ledger correction and release precautionary funding on T+1 recon sign-off."]}, "BRK-010": {"title": "BRK-010: Residual Dividend Cash Tail (HSBA / GB0005405286)", "rule": "CASS 7", "rule_label": "FCA CASS 6 / CASS 7 Boundary (Account Closure Gate)", "related_terms": ["CASS 7", "MT940 / MT950", "MT566", "MT535"], "owner": "Operations (Income & Cash)", "impact": "Residual Cash at Legacy: \u00a3142.80 | Age: 11 day(s) | Blocks Decommission", "summary": "Residual 142.80 GBP dividend tail at Legacy (CASS 7 sweep needed)", "hypotheses": ["Ex-date occurred prior to FOP migration; dividend paid onto Legacy Custodian cash account after stock moved to New Custodian.", "Production Note: Sourced from MT940/MT566 cash statements under CASS 7 Client Money rules, not MT535."], "steps": ["1. Reconcile dividend entitlement against record-date client holdings.", "2. Sweep residual cash from Legacy Custodian to firm Client Money bank account (CASS 7).", "3. Confirm zero balance on Legacy cash and stock accounts to pass Decommission Gate #4."]}, "BRK-011": {"title": "BRK-011: Residual Dividend Cash Tail (ASML / NL0010273215)", "rule": "CASS 7", "rule_label": "FCA CASS 6 / CASS 7 Boundary (Account Closure Gate)", "related_terms": ["CASS 7", "MT940 / MT950", "MT566", "MT535"], "owner": "Operations (Income & Cash)", "impact": "Residual Cash at Legacy: \u00a382.51 | Age: 11 day(s) | Blocks Decommission", "summary": "Residual 96.50 EUR dividend tail at Legacy (CASS 7 sweep needed)", "hypotheses": ["Ex-date occurred prior to FOP migration; dividend paid onto Legacy Custodian cash account after stock moved to New Custodian.", "Production Note: Sourced from MT940/MT566 cash statements under CASS 7 Client Money rules, not MT535."], "steps": ["1. Reconcile dividend entitlement against record-date client holdings.", "2. Sweep residual cash from Legacy Custodian to firm Client Money bank account (CASS 7).", "3. Confirm zero balance on Legacy cash and stock accounts to pass Decommission Gate #4."]}, "BRK-009": {"title": "BRK-009: SSI / PSET Rejection (MSFT / US5949181045)", "rule": "CASS 6.6.37R", "rule_label": "FCA CASS 6.6.37R (Decommission Blocker)", "related_terms": ["MT548", "REJT", "ICAG", "PSET", "SSI", "MT540 / MT542"], "owner": "Broker & Static Data", "impact": "Stranded Value at Legacy: \u00a3505,561.98 | Zero unit shortfall (held safely at Legacy)", "summary": "MT548 REJT (ICAG_PSET_MISMATCH) on FOP-1005. Stock stranded at Legacy Custodian.", "hypotheses": ["Place of Settlement (PSET) or receiving agent BIC (ICAG) mismatch between Legacy and New Custodian instructions.", "No client asset shortfall exists because units remain segregated at Legacy, but Legacy account cannot be closed."], "steps": ["1. Cancel rejected FOP instruction (MT542/MT540) to clear queue.", "2. Align PSET/SSI static data with New Custodian sub-custodian matrix.", "3. Re-instruct FOP transfer and monitor MT548 for MACH/SETT status."]}, "BRK-008": {"title": "BRK-008: SSI / PSET Rejection (AZN / GB0009895292)", "rule": "CASS 6.6.37R", "rule_label": "FCA CASS 6.6.37R (Decommission Blocker)", "related_terms": ["MT548", "REJT", "ICAG", "PSET", "SSI", "MT540 / MT542"], "owner": "Broker & Static Data", "impact": "Stranded Value at Legacy: \u00a3234,000.00 | Zero unit shortfall (held safely at Legacy)", "summary": "MT548 REJT (ICAG_PSET_MISMATCH) on FOP-1002. Stock stranded at Legacy Custodian.", "hypotheses": ["Place of Settlement (PSET) or receiving agent BIC (ICAG) mismatch between Legacy and New Custodian instructions.", "No client asset shortfall exists because units remain segregated at Legacy, but Legacy account cannot be closed."], "steps": ["1. Cancel rejected FOP instruction (MT542/MT540) to clear queue.", "2. Align PSET/SSI static data with New Custodian sub-custodian matrix.", "3. Re-instruct FOP transfer and monitor MT548 for MACH/SETT status."]}, "BRK-001": {"title": "BRK-001: Corporate Action ISIN Mapping Gap (DGE)", "rule": "CASS 6.6.37R", "rule_label": "FCA CASS 6.6.37R (Reference Data & CA Processing)", "related_terms": ["CASS 6.6.37R", "MT564", "MT566", "ISIN", "CASS 7"], "owner": "Finance Systems & Corporate Actions", "impact": "Economic GBP Diff: \u00a30.00 (No T+0 funding, but high client trading risk)", "summary": "Old ISIN GB0002374006 (2300 u) vs New ISIN GB00BN99RS01 (230 u). Economic GBP diff: 0.00", "hypotheses": ["New Custodian processed the 10:1 reverse split and booked the new ISIN, while internal security master still maps client holdings to the old ISIN.", "Production Risk: Reverse splits frequently generate fractional share entitlements (cash-in-lieu) that must be reconciled separately under CASS 7."], "steps": ["1. Verify official CA notification (MT564/MT566) rather than relying solely on ticker/market matching.", "2. Confirm whether client selling is temporarily restricted on the old ISIN to prevent short-sale settlement fails.", "3. Finance Systems to execute permanent ISIN conversion and ratio update in internal depot and client sub-ledger."]}, "BRK-002": {"title": "BRK-002: Corporate Action ISIN Mapping Gap (TSLA)", "rule": "CASS 6.6.37R", "rule_label": "FCA CASS 6.6.37R (Reference Data & CA Processing)", "related_terms": ["CASS 6.6.37R", "MT564", "MT566", "ISIN", "CASS 7"], "owner": "Finance Systems & Corporate Actions", "impact": "Economic GBP Diff: \u00a30.00 (No T+0 funding, but high client trading risk)", "summary": "Old ISIN US88160R1014 (1200 u) vs New ISIN US88160R9999 (120 u). Economic GBP diff: 0.00", "hypotheses": ["New Custodian processed the 10:1 reverse split and booked the new ISIN, while internal security master still maps client holdings to the old ISIN.", "Production Risk: Reverse splits frequently generate fractional share entitlements (cash-in-lieu) that must be reconciled separately under CASS 7."], "steps": ["1. Verify official CA notification (MT564/MT566) rather than relying solely on ticker/market matching.", "2. Confirm whether client selling is temporarily restricted on the old ISIN to prevent short-sale settlement fails.", "3. Finance Systems to execute permanent ISIN conversion and ratio update in internal depot and client sub-ledger."]}, "BRK-003": {"title": "BRK-003: FOP Migration In-Transit (SAP / DE0007164600)", "rule": "CASS 6.6.37R", "rule_label": "FCA CASS 6.6.37R / CASS 6.6.54R Escalation Threshold", "related_terms": ["FOP", "MT537", "PEND", "CSD", "CASS 6.6.54R", "CF10a"], "owner": "Operations (Settlements)", "impact": "Value in transit: \u00a3186,023.20 | Current Age: 3 day(s)", "summary": "MT537 FOP-1001 PEND (IN_TRANSIT_CSD)", "hypotheses": ["Normal CSD settlement lag during cross-border FOP transfer (CREST/DTC/Euroclear).", "Escalation Risk: If instruction remains PEND past T+3 (UK/US) or T+5 (EU) without matched CSD confirmation, it can no longer be treated as routine transit."], "steps": ["1. Confirm matching status at CSD level with both Legacy and New Custodian.", "2. Escalation Gate: If unresolved past T+5 or counterparty denies receipt, reclassify as Unexplained Shortfall.", "3. CASS Oversight Officer (CF10a) signs off on mandatory T+0 firm cash cover if transit status breaks."]}, "BRK-006": {"title": "BRK-006: FOP Migration In-Transit (AAPL / US0378331005)", "rule": "CASS 6.6.37R", "rule_label": "FCA CASS 6.6.37R / CASS 6.6.54R Escalation Threshold", "related_terms": ["FOP", "MT537", "PEND", "CSD", "CASS 6.6.54R", "CF10a"], "owner": "Operations (Settlements)", "impact": "Value in transit: \u00a3215,247.00 | Current Age: 3 day(s)", "summary": "MT537 FOP-1004 PEND (IN_TRANSIT_CSD)", "hypotheses": ["Normal CSD settlement lag during cross-border FOP transfer (CREST/DTC/Euroclear).", "Escalation Risk: If instruction remains PEND past T+3 (UK/US) or T+5 (EU) without matched CSD confirmation, it can no longer be treated as routine transit."], "steps": ["1. Confirm matching status at CSD level with both Legacy and New Custodian.", "2. Escalation Gate: If unresolved past T+5 or counterparty denies receipt, reclassify as Unexplained Shortfall.", "3. CASS Oversight Officer (CF10a) signs off on mandatory T+0 firm cash cover if transit status breaks."]}, "BRK-004": {"title": "BRK-004: FOP Migration In-Transit (SHEL / GB00B03MLX29)", "rule": "CASS 6.6.37R", "rule_label": "FCA CASS 6.6.37R / CASS 6.6.54R Escalation Threshold", "related_terms": ["FOP", "MT537", "PEND", "CSD", "CASS 6.6.54R", "CF10a"], "owner": "Operations (Settlements)", "impact": "Value in transit: \u00a328,765.00 | Current Age: 2 day(s)", "summary": "MT537 FOP-1003 PEND (IN_TRANSIT_CSD)", "hypotheses": ["Normal CSD settlement lag during cross-border FOP transfer (CREST/DTC/Euroclear).", "Escalation Risk: If instruction remains PEND past T+3 (UK/US) or T+5 (EU) without matched CSD confirmation, it can no longer be treated as routine transit."], "steps": ["1. Confirm matching status at CSD level with both Legacy and New Custodian.", "2. Escalation Gate: If unresolved past T+5 or counterparty denies receipt, reclassify as Unexplained Shortfall.", "3. CASS Oversight Officer (CF10a) signs off on mandatory T+0 firm cash cover if transit status breaks."]}, "BRK-005": {"title": "BRK-005: Unexplained Custody Shortfall (ULVR / GB00B10RZP78)", "rule": "CASS 6.6.54R", "rule_label": "FCA CASS 6.6.54R (Mandatory T+0 Firm Cash Cover)", "related_terms": ["CASS 6.6.54R", "MT536", "MT535", "CASS 7"], "owner": "Broker & Treasury", "impact": "Mandatory T+0 Funding: \u00a39,160.00 (No discretion to defer)", "summary": "Unexplained custody shortfall of 200 units (CASS 6.6.54R)", "hypotheses": ["Partial FOP migration settled short at New Custodian without a corresponding open MT537 instruction.", "Unbooked corporate action, stock loan/recall mismatch, or failed market settlement not reflected in internal depot."], "steps": ["1. Trigger immediate T+0 transfer of \u00a39,160.00 firm cash to Client Money bank account.", "2. Broker to request full transaction audit trail (MT536) from both Legacy and New Custodian.", "3. Keep shortfall funded until physical units are restored and verified on next-day MT535."]}, "BRK-007": {"title": "BRK-007: Unexplained Custody Shortfall (NVDA / US67066G1040)", "rule": "CASS 6.6.54R", "rule_label": "FCA CASS 6.6.54R (Mandatory T+0 Firm Cash Cover)", "related_terms": ["CASS 6.6.54R", "MT536", "MT535", "CASS 7"], "owner": "Broker & Treasury", "impact": "Mandatory T+0 Funding: \u00a38,030.55 (No discretion to defer)", "summary": "Unexplained custody shortfall of 75 units (CASS 6.6.54R)", "hypotheses": ["Partial FOP migration settled short at New Custodian without a corresponding open MT537 instruction.", "Unbooked corporate action, stock loan/recall mismatch, or failed market settlement not reflected in internal depot."], "steps": ["1. Trigger immediate T+0 transfer of \u00a38,030.55 firm cash to Client Money bank account.", "2. Broker to request full transaction audit trail (MT536) from both Legacy and New Custodian.", "3. Keep shortfall funded until physical units are restored and verified on next-day MT535."]}};
+const PLAYBOOK = {"ICRC-GB0002875804": {"title": "ICRC Internal Record Break: BATS (GB0002875804)", "rule": "CASS 6.6.11R", "rule_label": "FCA CASS 6.6.11R / 6.6.14R / 6.6.54R", "related_terms": ["CASS 6.6.11R", "CASS 6.6.14R", "CASS 6.6.54R", "ICRC", "CF10a"], "owner": "Finance Systems (Escalation: CASS Oversight / CF10a)", "impact": "Potential T+0 Precautionary Funding: \u00a34,260.00 (150 units at T-1 close)", "summary": "Client sub-ledger shows 1,600 units while internal omnibus depot holds 1,450 units (variance: -150). External dual recon shows zero variance because New Custodian matches the depot (1,450). ICRC alone does not prove which internal ledger is wrong.", "hypotheses": ["Hypothesis A (Client Ledger Error): Duplicate client trade posting or missed reversal in client_ledger. True client entitlement is 1,450 units. Custodian holds 1,450. Result: Zero shortfall, no T+0 cash required.", "Hypothesis B (Depot / Settlement Gap): Clients genuinely bought 1,600 units, but 150 units failed to book into internal depot and were never settled at custodian. Result: Real custody shortfall of \u00a34,260.00."], "steps": ["1. Finance Systems to run trade-to-ledger audit on affected client accounts before T+0 Treasury cut-off.", "2. Conservative CASS 6.6.54R Rule: If root cause is not proven to be Hypothesis A before cut-off, instruct Treasury to segregate \u00a34,260.00 of firm cash into Client Money bank account on T+0.", "3. Once resolved, post permanent ledger correction and release precautionary funding on T+1 recon sign-off."]}, "BRK-010": {"title": "BRK-010: Residual Dividend Cash Tail (HSBA / GB0005405286)", "rule": "CASS 7", "rule_label": "FCA CASS 6 / CASS 7 Boundary (Account Closure Gate)", "related_terms": ["CASS 7", "Ex-Date", "Record Date", "Pay Date", "MT940 / MT950", "MT566"], "owner": "Operations (Income & Cash)", "impact": "Residual Cash at Legacy: \u00a3142.80 | Age: 11 day(s) | Blocks Decommission", "summary": "Residual 142.80 GBP dividend tail at Legacy (CASS 7 sweep needed)", "hypotheses": ["Ex-date occurred prior to FOP migration; dividend paid onto Legacy Custodian cash account after stock moved to New Custodian.", "Production Note: Sourced from MT940/MT566 cash statements under CASS 7 Client Money rules, not MT535."], "steps": ["1. Reconcile dividend entitlement against record-date client holdings.", "2. Sweep residual cash from Legacy Custodian to firm Client Money bank account (CASS 7).", "3. Confirm zero balance on Legacy cash and stock accounts to pass Decommission Gate #4."]}, "BRK-011": {"title": "BRK-011: Residual Dividend Cash Tail (ASML / NL0010273215)", "rule": "CASS 7", "rule_label": "FCA CASS 6 / CASS 7 Boundary (Account Closure Gate)", "related_terms": ["CASS 7", "Ex-Date", "Record Date", "Pay Date", "MT940 / MT950", "MT566"], "owner": "Operations (Income & Cash)", "impact": "Residual Cash at Legacy: \u00a382.51 | Age: 11 day(s) | Blocks Decommission", "summary": "Residual 96.50 EUR dividend tail at Legacy (CASS 7 sweep needed)", "hypotheses": ["Ex-date occurred prior to FOP migration; dividend paid onto Legacy Custodian cash account after stock moved to New Custodian.", "Production Note: Sourced from MT940/MT566 cash statements under CASS 7 Client Money rules, not MT535."], "steps": ["1. Reconcile dividend entitlement against record-date client holdings.", "2. Sweep residual cash from Legacy Custodian to firm Client Money bank account (CASS 7).", "3. Confirm zero balance on Legacy cash and stock accounts to pass Decommission Gate #4."]}, "BRK-009": {"title": "BRK-009: SSI / PSET Rejection (MSFT / US5949181045)", "rule": "CASS 6.6.37R", "rule_label": "FCA CASS 6.6.37R (Decommission Blocker)", "related_terms": ["MT548", "REJT", "ICAG", "PSET", "SSI", "MT540 / MT542"], "owner": "Broker & Static Data", "impact": "Stranded Value at Legacy: \u00a3505,561.98 | Zero unit shortfall (held safely at Legacy)", "summary": "MT548 REJT (ICAG_PSET_MISMATCH) on FOP-1005. Stock stranded at Legacy Custodian.", "hypotheses": ["Place of Settlement (PSET) or receiving agent BIC (ICAG) mismatch between Legacy and New Custodian instructions.", "No client asset shortfall exists because units remain segregated at Legacy, but Legacy account cannot be closed."], "steps": ["1. Cancel rejected FOP instruction (MT542/MT540) to clear queue.", "2. Align PSET/SSI static data with New Custodian sub-custodian matrix.", "3. Re-instruct FOP transfer and monitor MT548 for MACH/SETT status."]}, "BRK-008": {"title": "BRK-008: SSI / PSET Rejection (AZN / GB0009895292)", "rule": "CASS 6.6.37R", "rule_label": "FCA CASS 6.6.37R (Decommission Blocker)", "related_terms": ["MT548", "REJT", "ICAG", "PSET", "SSI", "MT540 / MT542"], "owner": "Broker & Static Data", "impact": "Stranded Value at Legacy: \u00a3234,000.00 | Zero unit shortfall (held safely at Legacy)", "summary": "MT548 REJT (ICAG_PSET_MISMATCH) on FOP-1002. Stock stranded at Legacy Custodian.", "hypotheses": ["Place of Settlement (PSET) or receiving agent BIC (ICAG) mismatch between Legacy and New Custodian instructions.", "No client asset shortfall exists because units remain segregated at Legacy, but Legacy account cannot be closed."], "steps": ["1. Cancel rejected FOP instruction (MT542/MT540) to clear queue.", "2. Align PSET/SSI static data with New Custodian sub-custodian matrix.", "3. Re-instruct FOP transfer and monitor MT548 for MACH/SETT status."]}, "BRK-001": {"title": "BRK-001: Corporate Action ISIN Mapping Gap (DGE)", "rule": "CASS 6.6.37R", "rule_label": "FCA CASS 6.6.37R (Reference Data & CA Processing)", "related_terms": ["CASS 6.6.37R", "Reverse Split", "Fractional Entitlement", "MT564", "MT566", "ISIN"], "owner": "Finance Systems & Corporate Actions", "impact": "Economic GBP Diff: \u00a30.00 (No T+0 funding, but high client trading risk)", "summary": "Old ISIN GB0002374006 (2300 u) vs New ISIN GB00BN99RS01 (230 u). Economic GBP diff: 0.00", "hypotheses": ["New Custodian processed the 10:1 reverse split and booked the new ISIN, while internal security master still maps client holdings to the old ISIN.", "Production Risk: Reverse splits frequently generate fractional share entitlements (cash-in-lieu) that must be reconciled separately under CASS 7."], "steps": ["1. Verify official CA notification (MT564/MT566) rather than relying solely on ticker/market matching.", "2. Confirm whether client selling is temporarily restricted on the old ISIN to prevent short-sale settlement fails.", "3. Finance Systems to execute permanent ISIN conversion and ratio update in internal depot and client sub-ledger."]}, "BRK-002": {"title": "BRK-002: Corporate Action ISIN Mapping Gap (TSLA)", "rule": "CASS 6.6.37R", "rule_label": "FCA CASS 6.6.37R (Reference Data & CA Processing)", "related_terms": ["CASS 6.6.37R", "Reverse Split", "Fractional Entitlement", "MT564", "MT566", "ISIN"], "owner": "Finance Systems & Corporate Actions", "impact": "Economic GBP Diff: \u00a30.00 (No T+0 funding, but high client trading risk)", "summary": "Old ISIN US88160R1014 (1200 u) vs New ISIN US88160R9999 (120 u). Economic GBP diff: 0.00", "hypotheses": ["New Custodian processed the 10:1 reverse split and booked the new ISIN, while internal security master still maps client holdings to the old ISIN.", "Production Risk: Reverse splits frequently generate fractional share entitlements (cash-in-lieu) that must be reconciled separately under CASS 7."], "steps": ["1. Verify official CA notification (MT564/MT566) rather than relying solely on ticker/market matching.", "2. Confirm whether client selling is temporarily restricted on the old ISIN to prevent short-sale settlement fails.", "3. Finance Systems to execute permanent ISIN conversion and ratio update in internal depot and client sub-ledger."]}, "BRK-003": {"title": "BRK-003: FOP Migration In-Transit (SAP / DE0007164600)", "rule": "CASS 6.6.37R", "rule_label": "FCA CASS 6.6.37R / CASS 6.6.54R Escalation Threshold", "related_terms": ["FOP", "MT537", "PEND", "CSD", "Market Claim", "CASS 6.6.54R", "CF10a"], "owner": "Operations (Settlements)", "impact": "Value in transit: \u00a3186,023.20 | Current Age: 3 day(s)", "summary": "MT537 FOP-1001 PEND (IN_TRANSIT_CSD)", "hypotheses": ["Normal CSD settlement lag during cross-border FOP transfer (CREST/DTC/Euroclear).", "Escalation Risk: If instruction remains PEND past T+3 (UK/US) or T+5 (EU) without matched CSD confirmation, it can no longer be treated as routine transit."], "steps": ["1. Confirm matching status at CSD level with both Legacy and New Custodian (check for active Market Claims if crossing Record Date).", "2. Escalation Gate: If unresolved past T+5 or counterparty denies receipt, reclassify as Unexplained Shortfall.", "3. CASS Oversight Officer (CF10a) signs off on mandatory T+0 firm cash cover if transit status breaks."]}, "BRK-006": {"title": "BRK-006: FOP Migration In-Transit (AAPL / US0378331005)", "rule": "CASS 6.6.37R", "rule_label": "FCA CASS 6.6.37R / CASS 6.6.54R Escalation Threshold", "related_terms": ["FOP", "MT537", "PEND", "CSD", "Market Claim", "CASS 6.6.54R", "CF10a"], "owner": "Operations (Settlements)", "impact": "Value in transit: \u00a3215,247.00 | Current Age: 3 day(s)", "summary": "MT537 FOP-1004 PEND (IN_TRANSIT_CSD)", "hypotheses": ["Normal CSD settlement lag during cross-border FOP transfer (CREST/DTC/Euroclear).", "Escalation Risk: If instruction remains PEND past T+3 (UK/US) or T+5 (EU) without matched CSD confirmation, it can no longer be treated as routine transit."], "steps": ["1. Confirm matching status at CSD level with both Legacy and New Custodian (check for active Market Claims if crossing Record Date).", "2. Escalation Gate: If unresolved past T+5 or counterparty denies receipt, reclassify as Unexplained Shortfall.", "3. CASS Oversight Officer (CF10a) signs off on mandatory T+0 firm cash cover if transit status breaks."]}, "BRK-004": {"title": "BRK-004: FOP Migration In-Transit (SHEL / GB00B03MLX29)", "rule": "CASS 6.6.37R", "rule_label": "FCA CASS 6.6.37R / CASS 6.6.54R Escalation Threshold", "related_terms": ["FOP", "MT537", "PEND", "CSD", "Market Claim", "CASS 6.6.54R", "CF10a"], "owner": "Operations (Settlements)", "impact": "Value in transit: \u00a328,765.00 | Current Age: 2 day(s)", "summary": "MT537 FOP-1003 PEND (IN_TRANSIT_CSD)", "hypotheses": ["Normal CSD settlement lag during cross-border FOP transfer (CREST/DTC/Euroclear).", "Escalation Risk: If instruction remains PEND past T+3 (UK/US) or T+5 (EU) without matched CSD confirmation, it can no longer be treated as routine transit."], "steps": ["1. Confirm matching status at CSD level with both Legacy and New Custodian (check for active Market Claims if crossing Record Date).", "2. Escalation Gate: If unresolved past T+5 or counterparty denies receipt, reclassify as Unexplained Shortfall.", "3. CASS Oversight Officer (CF10a) signs off on mandatory T+0 firm cash cover if transit status breaks."]}, "BRK-005": {"title": "BRK-005: Unexplained Custody Shortfall (ULVR / GB00B10RZP78)", "rule": "CASS 6.6.54R", "rule_label": "FCA CASS 6.6.54R (Mandatory T+0 Firm Cash Cover)", "related_terms": ["CASS 6.6.54R", "MT536", "MT535", "CASS 7"], "owner": "Broker & Treasury", "impact": "Mandatory T+0 Funding: \u00a39,160.00 (No discretion to defer)", "summary": "Unexplained custody shortfall of 200 units (CASS 6.6.54R)", "hypotheses": ["Partial FOP migration settled short at New Custodian without a corresponding open MT537 instruction.", "Unbooked corporate action, stock loan/recall mismatch, or failed market settlement not reflected in internal depot."], "steps": ["1. Trigger immediate T+0 transfer of \u00a39,160.00 firm cash to Client Money bank account.", "2. Broker to request full transaction audit trail (MT536) from both Legacy and New Custodian.", "3. Keep shortfall funded until physical units are restored and verified on next-day MT535."]}, "BRK-007": {"title": "BRK-007: Unexplained Custody Shortfall (NVDA / US67066G1040)", "rule": "CASS 6.6.54R", "rule_label": "FCA CASS 6.6.54R (Mandatory T+0 Firm Cash Cover)", "related_terms": ["CASS 6.6.54R", "MT536", "MT535", "CASS 7"], "owner": "Broker & Treasury", "impact": "Mandatory T+0 Funding: \u00a38,030.55 (No discretion to defer)", "summary": "Unexplained custody shortfall of 75 units (CASS 6.6.54R)", "hypotheses": ["Partial FOP migration settled short at New Custodian without a corresponding open MT537 instruction.", "Unbooked corporate action, stock loan/recall mismatch, or failed market settlement not reflected in internal depot."], "steps": ["1. Trigger immediate T+0 transfer of \u00a38,030.55 firm cash to Client Money bank account.", "2. Broker to request full transaction audit trail (MT536) from both Legacy and New Custodian.", "3. Keep shortfall funded until physical units are restored and verified on next-day MT535."]}};
+
+// Interactive KPI Card Handlers
+function focusBreakLog(category) {
+    switchTab("tab-exec");
+    document.getElementById("ownerFilter").value = "ALL";
+    document.getElementById("categoryFilter").value = category;
+    filterBreakTable();
+    document.getElementById("breakLogPanel").scrollIntoView({ behavior: "smooth", block: "start" });
+}
+
+function openDualView(statusMode) {
+    switchTab("tab-dual");
+    document.getElementById("dualSearch").value = "";
+    document.getElementById("dualStatusFilter").value = statusMode;
+    filterDualTable();
+}
 
 function openPlaybook(key) {
     const item = PLAYBOOK[key];
@@ -4629,7 +4941,6 @@ document.addEventListener("keydown", e => {
     if (e.key === "Escape") closePlaybook();
 });
 
-// Jump directly to a term in Tab 5 (Reference & Glossary) and highlight it
 function jumpToGlossary(term) {
     closePlaybook();
     switchTab("tab-glossary");
@@ -4710,8 +5021,9 @@ function drillDown(tabId, query) {
         document.getElementById("clientSearch").value = query;
         filterClientTable();
     } else if (tabId === "tab-dual") {
+        document.getElementById("dualStatusFilter").value = "ALL";
         document.getElementById("dualSearch").value = query;
-        filterSimpleTable("dualTable", "dualSearch");
+        filterDualTable();
     } else if (tabId === "tab-mt537") {
         document.getElementById("mt537Search").value = query;
         filterSimpleTable("mt537Table", "mt537Search");
@@ -4741,6 +5053,29 @@ function filterBreakTable() {
         }
     });
     document.getElementById("breakCountLabel").textContent = `Showing ${visible} of ${rows.length} breaks`;
+}
+
+function filterDualTable() {
+    const q = document.getElementById("dualSearch").value.trim().toLowerCase();
+    const statusMode = document.getElementById("dualStatusFilter").value;
+    const rows = document.querySelectorAll("#dualTable tbody tr");
+    let visible = 0;
+    rows.forEach(row => {
+        const hay = (row.dataset.search || row.textContent).toLowerCase();
+        const isMig = row.dataset.migrated === "yes";
+        const matchSearch = !q || hay.includes(q);
+        const matchStatus =
+            statusMode === "ALL" ||
+            (statusMode === "MIGRATED" && isMig) ||
+            (statusMode === "NOT_MIGRATED" && !isMig);
+        if (matchSearch && matchStatus) {
+            row.style.display = "";
+            visible++;
+        } else {
+            row.style.display = "none";
+        }
+    });
+    document.getElementById("dualCountLabel").textContent = `Showing ${visible} of ${rows.length} rows`;
 }
 
 function filterSimpleTable(tableId, inputId) {

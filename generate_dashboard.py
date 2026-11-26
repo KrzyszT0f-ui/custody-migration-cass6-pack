@@ -1,8 +1,9 @@
 """
 Generates a self-contained HTML Management Information (MI) Dashboard
 with IG Group-inspired corporate styling, Dark/Light mode toggle,
-interactive drill-down tabs, a deterministic CASS 6 Decision Playbook modal,
-and a cross-linked ISO 15022 / ISO 20022 & FCA CASS Reference Glossary.
+interactive KPI cards, 5-day migration trend SVG chart, Corporate Actions
+lifecycle tab, drill-down tables, deterministic CASS 6 Playbook modal,
+and a cross-linked ISO 15022 / ISO 20022 / FCA CASS / CA Glossary.
 Output: output/migration_mi_dashboard.html
 """
 
@@ -31,11 +32,11 @@ def ref_link(term: str, label: str | None = None) -> str:
     display = label if label is not None else term
     return (
         f'<span class="ref-link" title="View {esc(term)} in Reference Glossary" '
-        f"onclick=\"jumpToGlossary('{esc(term)}')\">{esc(display)}</span>"
+        f"onclick=\"event.stopPropagation(); jumpToGlossary('{esc(term)}')\">{esc(display)}</span>"
     )
 
 
-# Static Reference Data for Tab 5 (ISO 15022, ISO 20022, FCA CASS, Custody Acronyms)
+# Static Reference Data for Reference & Glossary Tab
 MT_GLOSSARY = [
     (
         "MT535",
@@ -201,6 +202,121 @@ CASS_AND_TERMS_GLOSSARY = [
     ),
 ]
 
+CA_GLOSSARY = [
+    (
+        "Ex-Date",
+        "CA Lifecycle Date",
+        "Ex-Dividend / Ex-Entitlement Date",
+        "First trading day on which a security trades without the corporate action entitlement. FOP transfers crossing Ex-Date require careful tracking.",
+    ),
+    (
+        "Record Date",
+        "CA Lifecycle Date",
+        "Entitlement Snapshot Date",
+        "Cut-off date on which the CSD/issuer determines which custodian holds the stock and therefore receives the dividend or split entitlement.",
+    ),
+    (
+        "Pay Date",
+        "CA Lifecycle Date",
+        "Payment / Distribution Date",
+        "Date on which cash dividends or new post-split shares are credited to the custodian account (confirmed via MT566).",
+    ),
+    (
+        "Reverse Split",
+        "Mandatory CA",
+        "Share Consolidation (e.g. 10:1)",
+        "Reduces share count by a fixed ratio and increases price proportionally, typically issuing a new ISIN. Creates CA_ISIN_MISMATCH if internal static data lags.",
+    ),
+    (
+        "Market Claim",
+        "CA / Settlement",
+        "CSD Entitlement Claim",
+        "Automated or bilateral adjustment redirecting a dividend/entitlement when a pending FOP or DvP instruction settles after Record Date.",
+    ),
+    (
+        "Scrip Dividend",
+        "Voluntary CA",
+        "Optional Stock vs Cash Dividend",
+        "Corporate action allowing shareholders to elect new shares instead of cash. Best practice: freeze FOP migration at Legacy until post-Pay Date.",
+    ),
+    (
+        "Fractional Entitlement",
+        "CA Edge Case",
+        "Cash-in-Lieu of Fractional Shares",
+        "When a reverse split produces non-integer shares per client, custodians pay cash-in-lieu (MT566), creating a CASS 6 to CASS 7 reconciliation touchpoint.",
+    ),
+]
+
+
+def build_trend_svg(history_df: pd.DataFrame) -> str:
+    """Build a crisp, responsive inline SVG chart for 5-day migration progress and breaks."""
+    w, h = 680, 210
+    pad_l, pad_r, pad_t, pad_b = 44, 44, 24, 34
+    plot_w = w - pad_l - pad_r
+    plot_h = h - pad_t - pad_b
+
+    n = len(history_df)
+    if n == 0:
+        return ""
+
+    x_step = plot_w / max(1, n - 1)
+    max_breaks = max(12, int(history_df["open_breaks"].max()) + 2)
+
+    grid_lines = ""
+    for pct in (0, 25, 50, 75, 100):
+        y = pad_t + plot_h - (pct / 100.0) * plot_h
+        grid_lines += (
+            f'<line x1="{pad_l}" y1="{y:.1f}" x2="{w - pad_r}" y2="{y:.1f}" '
+            f'stroke="var(--border)" stroke-dasharray="3,3" stroke-width="1"/>'
+            f'<text x="{pad_l - 8}" y="{y + 4:.1f}" text-anchor="end" fill="var(--muted)" font-size="10">{pct}%</text>'
+        )
+
+    bars_svg = ""
+    line_pts = []
+    dots_svg = ""
+    x_labels = ""
+
+    for i, (_, r) in enumerate(history_df.iterrows()):
+        cx = pad_l + i * x_step
+        pct = float(r["pct_migrated"])
+        brks = int(r["open_breaks"])
+        dt_lbl = str(r["as_of_date"])[5:]  # MM-DD
+
+        # Bar for Open Breaks (scaled to max_breaks)
+        bar_h = (brks / max_breaks) * plot_h
+        bar_y = pad_t + plot_h - bar_h
+        bars_svg += (
+            f'<rect x="{cx - 14:.1f}" y="{bar_y:.1f}" width="28" height="{bar_h:.1f}" '
+            f'rx="3" fill="var(--blue-bg)" stroke="var(--blue)" stroke-width="1"/>'
+            f'<text x="{cx:.1f}" y="{bar_y - 5:.1f}" text-anchor="middle" fill="var(--blue)" '
+            f'font-size="10" font-weight="700">{brks} brk</text>'
+        )
+
+        # Line point for % Migrated
+        ly = pad_t + plot_h - (pct / 100.0) * plot_h
+        line_pts.append(f"{cx:.1f},{ly:.1f}")
+        dots_svg += (
+            f'<circle cx="{cx:.1f}" cy="{ly:.1f}" r="4.5" fill="var(--ig-red)" stroke="var(--card)" stroke-width="2"/>'
+            f'<text x="{cx:.1f}" y="{ly - 10:.1f}" text-anchor="middle" fill="var(--text)" '
+            f'font-size="10.5" font-weight="700">{pct:.1f}%</text>'
+        )
+        x_labels += (
+            f'<text x="{cx:.1f}" y="{h - 10}" text-anchor="middle" fill="var(--muted)" '
+            f'font-size="10.5" class="mono">{esc(dt_lbl)}</text>'
+        )
+
+    polyline = f'<polyline fill="none" stroke="var(--ig-red)" stroke-width="2.5" points="{" ".join(line_pts)}"/>'
+
+    return f"""
+    <svg viewBox="0 0 {w} {h}" style="width:100%; height:auto; display:block;" role="img" aria-label="5-Day Migration Progress and Breaks Trend">
+        {grid_lines}
+        {bars_svg}
+        {polyline}
+        {dots_svg}
+        {x_labels}
+    </svg>
+    """
+
 
 def main() -> None:
     # Load all source datasets & recon outputs
@@ -210,6 +326,8 @@ def main() -> None:
     new_mt535 = pd.read_csv(DATA_DIR / "new_custodian_mt535.csv")
     pending_mt537 = pd.read_csv(DATA_DIR / "pending_instructions_mt537.csv")
     market_prices = pd.read_csv(DATA_DIR / "market_prices_t1.csv")
+    history_5d = pd.read_csv(DATA_DIR / "migration_history_5d.csv")
+    ca_calendar = pd.read_csv(DATA_DIR / "corporate_actions_calendar.csv")
 
     icrc_df = pd.read_csv(OUTPUT_DIR / "icrc_report.csv")
     break_log_df = pd.read_csv(OUTPUT_DIR / "single_migration_break_log.csv")
@@ -254,7 +372,7 @@ def main() -> None:
     shortfall_count = len(shortfall_df)
     total_shortfall_gbp = float(shortfall_df["funding_required_gbp"].sum()) if not shortfall_df.empty else 0.0
 
-    # Decommission Readiness Gates (with clickable CASS links)
+    # Decommission Readiness Gates
     gates = [
         (
             f"Zero {ref_link('ICRC')} Internal Record Breaks ({ref_link('CASS 6.6.11R')})",
@@ -281,10 +399,9 @@ def main() -> None:
     readiness_label = "GO FOR DECOMMISSION" if is_go else "NO-GO (BLOCKED)"
     readiness_class = "badge-go" if is_go else "badge-nogo"
 
-    # Build deterministic Playbook data dictionary (passed safely as JSON to JS)
     playbook_data: dict[str, dict] = {}
 
-    # --- TAB 1: EXECUTIVE OVERVIEW COMPONENTS ---
+    # --- TAB 1: EXECUTIVE OVERVIEW ---
     if icrc_breaks.empty:
         icrc_banner_html = (
             f'<div class="icrc-box icrc-ok">'
@@ -347,7 +464,23 @@ def main() -> None:
         </div>
         """
 
-    # Gates HTML
+    # 5-Day Trend SVG & Compact Table
+    trend_svg = build_trend_svg(history_5d)
+    history_rows_html = "".join(
+        f"""
+        <tr>
+            <td class="mono small"><strong>{esc(r['as_of_date'])}</strong></td>
+            <td class="small">{esc(r['wave'])}</td>
+            <td class="num mono">{float(r['pct_migrated']):.1f}%</td>
+            <td class="num mono">{int(r['open_breaks'])}</td>
+            <td class="num mono">{int(r['fop_in_transit'])}</td>
+            <td class="num mono">{fmt_gbp(float(r['shortfall_gbp']))}</td>
+            <td class="small muted">{esc(r['key_event'])}</td>
+        </tr>
+        """
+        for _, r in history_5d.iterrows()
+    )
+
     gates_html = "".join(
         f"""
         <div class="gate-row">
@@ -359,7 +492,6 @@ def main() -> None:
         for title_html, passed, detail in gates
     )
 
-    # Shortfall Table Rows
     if shortfall_df.empty:
         shortfall_rows_html = '<tr><td colspan="7" class="muted">No T+0 firm cash funding required today.</td></tr>'
     else:
@@ -384,7 +516,6 @@ def main() -> None:
             for _, r in shortfall_df.iterrows()
         )
 
-    # Owner cards
     owners = ["Broker", "Operations", "Finance Systems"]
     owner_cards_html = ""
     for owner in owners:
@@ -403,7 +534,6 @@ def main() -> None:
         </div>
         """
 
-    # Break Log Table Rows + Playbook entries
     cat_styles = {
         "UNEXPLAINED_SHORTFALL": "pill-red",
         "SSI_PSET_ERROR": "pill-amber",
@@ -448,7 +578,7 @@ def main() -> None:
                 "title": f"{bid}: Corporate Action ISIN Mapping Gap ({ticker})",
                 "rule": "CASS 6.6.37R",
                 "rule_label": "FCA CASS 6.6.37R (Reference Data & CA Processing)",
-                "related_terms": ["CASS 6.6.37R", "MT564", "MT566", "ISIN", "CASS 7"],
+                "related_terms": ["CASS 6.6.37R", "Reverse Split", "Fractional Entitlement", "MT564", "MT566", "ISIN"],
                 "owner": "Finance Systems & Corporate Actions",
                 "impact": f"Economic GBP Diff: {fmt_gbp(exp_gbp)} (No T+0 funding, but high client trading risk)",
                 "summary": str(r["details"]),
@@ -467,7 +597,7 @@ def main() -> None:
                 "title": f"{bid}: FOP Migration In-Transit ({ticker} / {isin})",
                 "rule": "CASS 6.6.37R",
                 "rule_label": "FCA CASS 6.6.37R / CASS 6.6.54R Escalation Threshold",
-                "related_terms": ["FOP", "MT537", "PEND", "CSD", "CASS 6.6.54R", "CF10a"],
+                "related_terms": ["FOP", "MT537", "PEND", "CSD", "Market Claim", "CASS 6.6.54R", "CF10a"],
                 "owner": "Operations (Settlements)",
                 "impact": f"Value in transit: {fmt_gbp(exp_gbp)} | Current Age: {age} day(s)",
                 "summary": str(r["details"]),
@@ -476,7 +606,7 @@ def main() -> None:
                     "Escalation Risk: If instruction remains PEND past T+3 (UK/US) or T+5 (EU) without matched CSD confirmation, it can no longer be treated as routine transit."
                 ],
                 "steps": [
-                    "1. Confirm matching status at CSD level with both Legacy and New Custodian.",
+                    "1. Confirm matching status at CSD level with both Legacy and New Custodian (check for active Market Claims if crossing Record Date).",
                     "2. Escalation Gate: If unresolved past T+5 or counterparty denies receipt, reclassify as Unexplained Shortfall.",
                     "3. CASS Oversight Officer (CF10a) signs off on mandatory T+0 firm cash cover if transit status breaks."
                 ],
@@ -505,7 +635,7 @@ def main() -> None:
                 "title": f"{bid}: Residual Dividend Cash Tail ({ticker} / {isin})",
                 "rule": "CASS 7",
                 "rule_label": "FCA CASS 6 / CASS 7 Boundary (Account Closure Gate)",
-                "related_terms": ["CASS 7", "MT940 / MT950", "MT566", "MT535"],
+                "related_terms": ["CASS 7", "Ex-Date", "Record Date", "Pay Date", "MT940 / MT950", "MT566"],
                 "owner": "Operations (Income & Cash)",
                 "impact": f"Residual Cash at Legacy: {fmt_gbp(exp_gbp)} | Age: {age} day(s) | Blocks Decommission",
                 "summary": str(r["details"]),
@@ -612,9 +742,10 @@ def main() -> None:
         unit_basis = r["depot_units"] if r["depot_units"] > 0 else r["cust_total"]
         gbp_val = round(float(unit_basis) * float(p["close_price_t1"]) * float(p["fx_to_gbp"]), 2)
         has_diff = abs(float(r["diff"])) > 1e-6
+        is_migrated = float(r["new_units"]) > 0
         row_cls = "row-highlight-amber" if has_diff else ""
         dual_rows_html += f"""
-        <tr class="{row_cls}" data-search="{esc(r['isin'])} {esc(r['ticker'])} {esc(r['market'])}">
+        <tr class="{row_cls}" data-migrated="{'yes' if is_migrated else 'no'}" data-search="{esc(r['isin'])} {esc(r['ticker'])} {esc(r['market'])}">
             <td class="mono">{esc(r['isin'])}</td>
             <td><strong>{esc(r['ticker'])}</strong></td>
             <td>{esc(r['market'])}</td>
@@ -646,11 +777,7 @@ def main() -> None:
         """
 
     # --- TAB 4: PENDING INSTRUCTIONS MT537 / MT548 ---
-    status_pill_map = {
-        "PEND": "pill-blue",
-        "REJT": "pill-amber",
-        "MACH": "pill-green",
-    }
+    status_pill_map = {"PEND": "pill-blue", "REJT": "pill-amber", "MACH": "pill-green"}
     mt537_rows_html = ""
     for _, r in pending_mt537.iterrows():
         st = str(r["mt548_status"])
@@ -676,7 +803,43 @@ def main() -> None:
         </tr>
         """
 
-    # --- TAB 5: REFERENCE & GLOSSARY TABLES ---
+    # --- TAB 5: CORPORATE ACTIONS LIFECYCLE ---
+    ca_stage_styles = {
+        "POST_PAY_MAPPING_GAP": "pill-purple",
+        "RESIDUAL_TAIL_AT_LEGACY": "pill-gray",
+        "IN_FLIGHT_MARKET_CLAIM": "pill-blue",
+        "MIGRATION_FROZEN_AT_LEGACY": "pill-amber",
+    }
+    ca_event_links = {
+        "REVERSE_SPLIT_10_1": ref_link("Reverse Split", "REVERSE_SPLIT (10:1)"),
+        "CASH_DIVIDEND_MARKET_CLAIM": f"CASH_DIVIDEND ({ref_link('Market Claim')})",
+        "SCRIP_DIVIDEND_OPTIONAL": ref_link("Scrip Dividend", "SCRIP_DIVIDEND (Optional)"),
+        "CASH_DIVIDEND": "CASH_DIVIDEND",
+    }
+    ca_rows_html = ""
+    for _, r in ca_calendar.iterrows():
+        ev = str(r["event_type"])
+        stg = str(r["stage"])
+        stg_cls = ca_stage_styles.get(stg, "pill-gray")
+        ev_html = ca_event_links.get(ev, esc(ev))
+        target_tab = "tab-mt537" if stg == "IN_FLIGHT_MARKET_CLAIM" else "tab-dual"
+        ca_rows_html += f"""
+        <tr data-search="{esc(r['ca_ref'])} {esc(r['isin'])} {esc(r['ticker'])} {esc(ev)} {esc(stg)}">
+            <td class="mono"><strong>{esc(r['ca_ref'])}</strong></td>
+            <td><strong>{esc(r['ticker'])}</strong><br><span class="muted small mono">{esc(r['isin'])}</span></td>
+            <td>{esc(r['market'])}</td>
+            <td class="small"><strong>{ev_html}</strong></td>
+            <td class="mono small">{esc(r['ex_date'])}</td>
+            <td class="mono small">{esc(r['record_date'])}</td>
+            <td class="mono small">{esc(r['pay_date'])}</td>
+            <td><span class="pill {stg_cls}">{esc(stg)}</span></td>
+            <td class="small">{esc(r['cass_impact'])}</td>
+            <td class="small">{esc(r['details'])}</td>
+            <td><button class="btn-xs" onclick="drillDown('{target_tab}', '{esc(r['ticker'])}')">Inspect</button></td>
+        </tr>
+        """
+
+    # --- TAB 6: REFERENCE & GLOSSARY ---
     mt_glossary_rows = "".join(
         f"""
         <tr class="glossary-row" data-term="{esc(code)}" data-search="{esc(code)} {esc(iso20022)} {esc(name)} {esc(desc)}">
@@ -713,7 +876,19 @@ def main() -> None:
         for code, cat, name, desc in CASS_AND_TERMS_GLOSSARY
     )
 
-    total_glossary_terms = len(MT_GLOSSARY) + len(ISO_STATUS_GLOSSARY) + len(CASS_AND_TERMS_GLOSSARY)
+    ca_glossary_rows = "".join(
+        f"""
+        <tr class="glossary-row" data-term="{esc(code)}" data-search="{esc(code)} {esc(cat)} {esc(name)} {esc(desc)}">
+            <td class="mono"><strong>{esc(code)}</strong></td>
+            <td><span class="pill pill-purple">{esc(cat)}</span></td>
+            <td><strong>{esc(name)}</strong></td>
+            <td class="small">{esc(desc)}</td>
+        </tr>
+        """
+        for code, cat, name, desc in CA_GLOSSARY
+    )
+
+    total_glossary_terms = len(MT_GLOSSARY) + len(ISO_STATUS_GLOSSARY) + len(CASS_AND_TERMS_GLOSSARY) + len(CA_GLOSSARY)
     playbook_json = json.dumps(playbook_data).replace("</", "<\\/")
 
     html_template = """<!DOCTYPE html>
@@ -802,16 +977,8 @@ def main() -> None:
     .mono { font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
     .container { max-width: 1380px; margin: 0 auto; padding: 20px 24px 36px; }
 
-    /* Subtle clickable glossary cross-references */
-    .ref-link {
-        border-bottom: 1.5px dotted currentColor;
-        cursor: pointer;
-        transition: color 0.15s, border-color 0.15s;
-    }
-    .ref-link:hover {
-        color: var(--ig-red);
-        border-bottom-color: var(--ig-red);
-    }
+    .ref-link { border-bottom: 1.5px dotted currentColor; cursor: pointer; transition: color 0.15s, border-color 0.15s; }
+    .ref-link:hover { color: var(--ig-red); border-bottom-color: var(--ig-red); }
     .clickable-pill { cursor: pointer; }
     .clickable-pill:hover { opacity: 0.85; text-decoration: underline; }
 
@@ -872,7 +1039,7 @@ def main() -> None:
         border: none;
         border-bottom: 3px solid transparent;
         color: var(--muted);
-        padding: 10px 14px;
+        padding: 10px 13px;
         font-size: 13px;
         font-weight: 600;
         cursor: pointer;
@@ -887,11 +1054,12 @@ def main() -> None:
         font-size: 11px;
         padding: 1px 6px;
         border-radius: 10px;
-        margin-left: 6px;
+        margin-left: 5px;
     }
     .tab-pane { display: none; }
     .tab-pane.active { display: block; }
 
+    /* Interactive KPI Cards */
     .kpi-grid {
         display: grid;
         grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
@@ -903,11 +1071,20 @@ def main() -> None:
         border: 1px solid var(--border);
         border-radius: 10px;
         padding: 18px 20px;
+        cursor: pointer;
+        transition: border-color 0.15s, transform 0.15s, box-shadow 0.15s;
+        position: relative;
+    }
+    .kpi-card:hover {
+        border-color: var(--ig-red);
+        transform: translateY(-2px);
+        box-shadow: 0 6px 18px rgba(0, 0, 0, 0.08);
     }
     .kpi-label { font-size: 11.5px; text-transform: uppercase; color: var(--muted); font-weight: 700; letter-spacing: 0.4px; }
     .kpi-value { font-size: 26px; font-weight: 800; margin: 6px 0 4px; color: var(--text); letter-spacing: -0.5px; }
     .kpi-value.danger { color: var(--ig-red); }
     .kpi-sub { font-size: 12px; color: var(--muted); }
+    .kpi-hint { font-size: 11px; color: var(--ig-red); font-weight: 600; margin-top: 8px; opacity: 0.85; }
 
     .icrc-box { padding: 14px 18px; border-radius: 8px; margin-bottom: 18px; font-size: 13px; }
     .icrc-fail { background: var(--red-bg); border: 1px solid var(--red-border); color: var(--red); }
@@ -916,7 +1093,8 @@ def main() -> None:
     .icrc-box li { margin-bottom: 6px; }
 
     .two-col { display: grid; grid-template-columns: 1fr 1.25fr; gap: 18px; margin-bottom: 18px; }
-    @media (max-width: 980px) { .two-col { grid-template-columns: 1fr; } }
+    .trend-grid { display: grid; grid-template-columns: 1fr 1.35fr; gap: 20px; align-items: center; }
+    @media (max-width: 980px) { .two-col, .trend-grid { grid-template-columns: 1fr; } }
 
     .panel {
         background: var(--card);
@@ -997,10 +1175,7 @@ def main() -> None:
     tr:hover td { background: var(--row-hover); }
     .row-highlight-red td { background: var(--hl-red); }
     .row-highlight-amber td { background: var(--hl-amber); }
-    .glossary-focus td {
-        background: var(--red-bg) !important;
-        transition: background 0.3s ease;
-    }
+    .glossary-focus td { background: var(--red-bg) !important; transition: background 0.3s ease; }
     .num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
     .muted { color: var(--muted); }
     .small { font-size: 12px; }
@@ -1031,6 +1206,9 @@ def main() -> None:
         flex-wrap: wrap;
         gap: 10px;
     }
+
+    .legend { display: flex; gap: 16px; font-size: 12px; color: var(--muted); margin-top: 8px; }
+    .legend-dot { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 5px; vertical-align: middle; }
 
     /* Playbook Modal */
     .modal-overlay {
@@ -1126,6 +1304,9 @@ def main() -> None:
         <button class="tab-btn" data-tab="tab-mt537" onclick="switchTab('tab-mt537')">
             Pending MT537 / MT548 <span class="tab-count">__MT537_ROW_COUNT__</span>
         </button>
+        <button class="tab-btn" data-tab="tab-ca" onclick="switchTab('tab-ca')">
+            Corporate Actions <span class="tab-count">__CA_ROW_COUNT__</span>
+        </button>
         <button class="tab-btn" data-tab="tab-glossary" onclick="switchTab('tab-glossary')">
             Reference &amp; Glossary <span class="tab-count">__GLOSSARY_COUNT__</span>
         </button>
@@ -1134,29 +1315,68 @@ def main() -> None:
     <!-- TAB 1: EXECUTIVE OVERVIEW -->
     <section id="tab-exec" class="tab-pane active">
         <div class="kpi-grid">
-            <div class="kpi-card">
+            <div class="kpi-card" onclick="openDualView('ALL')">
                 <div class="kpi-label">Total Assets in Migration</div>
                 <div class="kpi-value">__TOTAL_ASSETS_GBP__</div>
                 <div class="kpi-sub">__TOTAL_INSTRUMENTS__ instruments across UK, US, EU</div>
+                <div class="kpi-hint">View full depot &rarr;</div>
             </div>
-            <div class="kpi-card">
+            <div class="kpi-card" onclick="openDualView('MIGRATED')">
                 <div class="kpi-label">Positions Migrated</div>
                 <div class="kpi-value">__PCT_POS_MIGRATED__%</div>
                 <div class="kpi-sub">__MIGRATED_INSTRUMENTS__ / __TOTAL_INSTRUMENTS__ instruments (__PCT_VAL_MIGRATED__% by GBP value)</div>
+                <div class="kpi-hint">Filter migrated positions &rarr;</div>
             </div>
-            <div class="kpi-card">
+            <div class="kpi-card" onclick="focusBreakLog('ALL')">
                 <div class="kpi-label">Open Migration Breaks</div>
                 <div class="kpi-value">__EXT_BREAK_COUNT__</div>
                 <div class="kpi-sub">+ __ICRC_BREAK_COUNT__ internal __ICRC_LINK__ break(s)</div>
+                <div class="kpi-hint">Jump to all 11 breaks &rarr;</div>
             </div>
-            <div class="kpi-card">
+            <div class="kpi-card" onclick="focusBreakLog('UNEXPLAINED_SHORTFALL')">
                 <div class="kpi-label">T+0 Shortfall Funding (__CASS_6654_LINK__)</div>
                 <div class="kpi-value danger">__TOTAL_SHORTFALL_GBP__</div>
                 <div class="kpi-sub">__SHORTFALL_COUNT__ unexplained shortfall(s) requiring firm cash today</div>
+                <div class="kpi-hint">Filter T+0 shortfalls &rarr;</div>
             </div>
         </div>
 
         __ICRC_BANNER_HTML__
+
+        <!-- 5-Day Migration Trend Panel -->
+        <div class="panel">
+            <h2>
+                <span>5-Day Migration Velocity &amp; Break Trend (T-4 to T0)</span>
+                <span class="muted small">Wave 1A-1C progression across pending settlements and corporate actions</span>
+            </h2>
+            <div class="trend-grid">
+                <div>
+                    __TREND_SVG__
+                    <div class="legend">
+                        <span><span class="legend-dot" style="background:var(--ig-red);"></span>% Positions Migrated</span>
+                        <span><span class="legend-dot" style="background:var(--blue-bg); border:1px solid var(--blue);"></span>Open Migration Breaks</span>
+                    </div>
+                </div>
+                <div>
+                    <table>
+                        <thead>
+                            <tr>
+                                <th>Date</th>
+                                <th>Wave</th>
+                                <th class="num">Migrated</th>
+                                <th class="num">Breaks</th>
+                                <th class="num">FOP Pend</th>
+                                <th class="num">Shortfall</th>
+                                <th>Key Operational Event</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            __HISTORY_ROWS_HTML__
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+        </div>
 
         <div class="two-col">
             <div class="panel" style="margin-bottom:0;">
@@ -1184,7 +1404,7 @@ def main() -> None:
             </div>
         </div>
 
-        <div class="panel">
+        <div class="panel" id="breakLogPanel">
             <h2>
                 <span>Single Migration Break Log (__CASS_6637_LINK__)</span>
                 <span class="muted small" id="breakCountLabel">Showing __EXT_BREAK_COUNT__ of __EXT_BREAK_COUNT__ breaks</span>
@@ -1209,6 +1429,7 @@ def main() -> None:
                     <option value="FOP_IN_TRANSIT">FOP_IN_TRANSIT</option>
                     <option value="RESIDUAL_INCOME">RESIDUAL_INCOME</option>
                 </select>
+                <button class="btn-xs" onclick="focusBreakLog('ALL')">Reset Filters</button>
             </div>
 
             <table id="breakTable">
@@ -1302,11 +1523,16 @@ def main() -> None:
         <div class="panel">
             <h2>
                 <span>Dual External Custody Reconciliation Source (__CASS_6637_LINK__)</span>
-                <span class="muted small">Internal Depot vs (Legacy __MT535_LINK__ + New __MT535_LINK__)</span>
+                <span class="muted small" id="dualCountLabel">Internal Depot vs (Legacy __MT535_LINK__ + New __MT535_LINK__)</span>
             </h2>
             <div class="filters">
-                <input type="text" id="dualSearch" placeholder="Filter by ISIN, Ticker, or Market (e.g. DGE, ULVR)..." oninput="filterSimpleTable('dualTable', 'dualSearch')">
-                <button class="btn-xs" onclick="document.getElementById('dualSearch').value=''; filterSimpleTable('dualTable','dualSearch');">Reset</button>
+                <input type="text" id="dualSearch" placeholder="Filter by ISIN, Ticker, or Market (e.g. DGE, ULVR)..." oninput="filterDualTable()">
+                <select id="dualStatusFilter" onchange="filterDualTable()">
+                    <option value="ALL">All Positions</option>
+                    <option value="MIGRATED">Migrated to New Custodian Only (19)</option>
+                    <option value="NOT_MIGRATED">Not Yet at New Custodian</option>
+                </select>
+                <button class="btn-xs" onclick="document.getElementById('dualSearch').value=''; document.getElementById('dualStatusFilter').value='ALL'; filterDualTable();">Reset</button>
             </div>
             <table id="dualTable">
                 <thead>
@@ -1387,15 +1613,49 @@ def main() -> None:
         </div>
     </section>
 
-    <!-- TAB 5: REFERENCE & GLOSSARY -->
+    <!-- TAB 5: CORPORATE ACTIONS LIFECYCLE -->
+    <section id="tab-ca" class="tab-pane">
+        <div class="panel">
+            <h2>
+                <span>Corporate Actions Migration Calendar (__MT564_LINK__ / __MT566_LINK__)</span>
+                <span class="muted small">Lifecycle tracking across __EX_DATE_LINK__, __RECORD_DATE_LINK__, and __PAY_DATE_LINK__</span>
+            </h2>
+            <div class="filters">
+                <input type="text" id="caSearch" placeholder="Filter by Ticker, ISIN, Event Type, or Stage..." oninput="filterSimpleTable('caTable', 'caSearch')">
+                <button class="btn-xs" onclick="document.getElementById('caSearch').value=''; filterSimpleTable('caTable','caSearch');">Reset</button>
+            </div>
+            <table id="caTable">
+                <thead>
+                    <tr>
+                        <th>CA Ref</th>
+                        <th>Instrument</th>
+                        <th>Mkt</th>
+                        <th>Event Type</th>
+                        <th>__EX_DATE_LINK__</th>
+                        <th>__RECORD_DATE_LINK__</th>
+                        <th>__PAY_DATE_LINK__</th>
+                        <th>Migration Stage</th>
+                        <th>CASS Impact</th>
+                        <th>Operational Details</th>
+                        <th>Action</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    __CA_ROWS_HTML__
+                </tbody>
+            </table>
+        </div>
+    </section>
+
+    <!-- TAB 6: REFERENCE & GLOSSARY -->
     <section id="tab-glossary" class="tab-pane">
         <div class="panel">
             <h2>
-                <span>Quick Reference Search (ISO 15022, ISO 20022, FCA CASS 6 / 7)</span>
+                <span>Quick Reference Search (ISO 15022, ISO 20022, FCA CASS 6 / 7, Corporate Actions)</span>
                 <span class="muted small">Click any dotted code across the dashboard to jump directly here</span>
             </h2>
             <div class="filters" style="margin-bottom:0;">
-                <input type="text" id="glossarySearch" placeholder="Search code, rule, or acronym (e.g. MT537, semt.018, CASS 6.6.54R, PSET)..." oninput="filterGlossary()">
+                <input type="text" id="glossarySearch" placeholder="Search code, rule, or CA term (e.g. MT537, semt.018, CASS 6.6.54R, Market Claim)..." oninput="filterGlossary()">
                 <button class="btn-xs" onclick="clearGlossaryFilter()">Show All</button>
             </div>
         </div>
@@ -1405,10 +1665,10 @@ def main() -> None:
                 <span>1. SWIFT ISO 15022 (MT) &amp; ISO 20022 Message Mapping</span>
                 <span class="muted small">Core custody, settlement, corporate action, and cash messages</span>
             </h2>
-            <table id="glossaryMtTable">
+            <table>
                 <thead>
                     <tr>
-                        <th style="width:140px;">ISO 15022 (MT)</th>
+                        <th style="width:150px;">ISO 15022 (MT)</th>
                         <th style="width:120px;">ISO 20022</th>
                         <th style="width:240px;">Message Name</th>
                         <th>Role in Custody Migration</th>
@@ -1425,10 +1685,10 @@ def main() -> None:
                 <span>2. Settlement Status &amp; Reason Codes (ISO 15022)</span>
                 <span class="muted small">MT548 / sese.024 statuses and rejection qualifiers</span>
             </h2>
-            <table id="glossaryStatusTable">
+            <table>
                 <thead>
                     <tr>
-                        <th style="width:140px;">Code</th>
+                        <th style="width:150px;">Code</th>
                         <th style="width:180px;">Source</th>
                         <th style="width:200px;">Meaning</th>
                         <th>Operational Action</th>
@@ -1445,10 +1705,10 @@ def main() -> None:
                 <span>3. FCA CASS Rules &amp; Custody Acronyms</span>
                 <span class="muted small">UK regulatory framework and omnibus share dealing terminology</span>
             </h2>
-            <table id="glossaryCassTable">
+            <table>
                 <thead>
                     <tr>
-                        <th style="width:140px;">Rule / Term</th>
+                        <th style="width:150px;">Rule / Term</th>
                         <th style="width:180px;">Category</th>
                         <th style="width:240px;">Full Name</th>
                         <th>Practical Meaning &amp; Control Impact</th>
@@ -1456,6 +1716,26 @@ def main() -> None:
                 </thead>
                 <tbody>
                     __CASS_GLOSSARY_ROWS__
+                </tbody>
+            </table>
+        </div>
+
+        <div class="panel">
+            <h2>
+                <span>4. Corporate Actions Terminology</span>
+                <span class="muted small">Key dates, mandatory/voluntary events, and settlement claims</span>
+            </h2>
+            <table>
+                <thead>
+                    <tr>
+                        <th style="width:150px;">Term</th>
+                        <th style="width:180px;">Category</th>
+                        <th style="width:240px;">Full Name</th>
+                        <th>Impact on Custody Migration &amp; CASS</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    __CA_GLOSSARY_ROWS__
                 </tbody>
             </table>
         </div>
@@ -1491,6 +1771,22 @@ def main() -> None:
 
 <script>
 const PLAYBOOK = __PLAYBOOK_JSON__;
+
+// Interactive KPI Card Handlers
+function focusBreakLog(category) {
+    switchTab("tab-exec");
+    document.getElementById("ownerFilter").value = "ALL";
+    document.getElementById("categoryFilter").value = category;
+    filterBreakTable();
+    document.getElementById("breakLogPanel").scrollIntoView({ behavior: "smooth", block: "start" });
+}
+
+function openDualView(statusMode) {
+    switchTab("tab-dual");
+    document.getElementById("dualSearch").value = "";
+    document.getElementById("dualStatusFilter").value = statusMode;
+    filterDualTable();
+}
 
 function openPlaybook(key) {
     const item = PLAYBOOK[key];
@@ -1542,7 +1838,6 @@ document.addEventListener("keydown", e => {
     if (e.key === "Escape") closePlaybook();
 });
 
-// Jump directly to a term in Tab 5 (Reference & Glossary) and highlight it
 function jumpToGlossary(term) {
     closePlaybook();
     switchTab("tab-glossary");
@@ -1623,8 +1918,9 @@ function drillDown(tabId, query) {
         document.getElementById("clientSearch").value = query;
         filterClientTable();
     } else if (tabId === "tab-dual") {
+        document.getElementById("dualStatusFilter").value = "ALL";
         document.getElementById("dualSearch").value = query;
-        filterSimpleTable("dualTable", "dualSearch");
+        filterDualTable();
     } else if (tabId === "tab-mt537") {
         document.getElementById("mt537Search").value = query;
         filterSimpleTable("mt537Table", "mt537Search");
@@ -1654,6 +1950,29 @@ function filterBreakTable() {
         }
     });
     document.getElementById("breakCountLabel").textContent = `Showing ${visible} of ${rows.length} breaks`;
+}
+
+function filterDualTable() {
+    const q = document.getElementById("dualSearch").value.trim().toLowerCase();
+    const statusMode = document.getElementById("dualStatusFilter").value;
+    const rows = document.querySelectorAll("#dualTable tbody tr");
+    let visible = 0;
+    rows.forEach(row => {
+        const hay = (row.dataset.search || row.textContent).toLowerCase();
+        const isMig = row.dataset.migrated === "yes";
+        const matchSearch = !q || hay.includes(q);
+        const matchStatus =
+            statusMode === "ALL" ||
+            (statusMode === "MIGRATED" && isMig) ||
+            (statusMode === "NOT_MIGRATED" && !isMig);
+        if (matchSearch && matchStatus) {
+            row.style.display = "";
+            visible++;
+        } else {
+            row.style.display = "none";
+        }
+    });
+    document.getElementById("dualCountLabel").textContent = `Showing ${visible} of ${rows.length} rows`;
 }
 
 function filterSimpleTable(tableId, inputId) {
@@ -1704,8 +2023,11 @@ function filterClientTable() {
         "__CLIENT_ROW_COUNT__": str(len(client_ledger)),
         "__DUAL_ROW_COUNT__": str(len(dual_df)),
         "__MT537_ROW_COUNT__": str(len(pending_mt537)),
+        "__CA_ROW_COUNT__": str(len(ca_calendar)),
         "__GLOSSARY_COUNT__": str(total_glossary_terms),
         "__ICRC_BANNER_HTML__": icrc_banner_html,
+        "__TREND_SVG__": trend_svg,
+        "__HISTORY_ROWS_HTML__": history_rows_html,
         "__GATES_HTML__": gates_html,
         "__SHORTFALL_ROWS_HTML__": shortfall_rows_html,
         "__OWNER_CARDS_HTML__": owner_cards_html,
@@ -1715,9 +2037,11 @@ function filterClientTable() {
         "__DUAL_ROWS_HTML__": dual_rows_html,
         "__TAILS_ROWS_HTML__": tails_rows_html,
         "__MT537_ROWS_HTML__": mt537_rows_html,
+        "__CA_ROWS_HTML__": ca_rows_html,
         "__MT_GLOSSARY_ROWS__": mt_glossary_rows,
         "__ISO_STATUS_ROWS__": iso_status_rows,
         "__CASS_GLOSSARY_ROWS__": cass_glossary_rows,
+        "__CA_GLOSSARY_ROWS__": ca_glossary_rows,
         "__PLAYBOOK_JSON__": playbook_json,
         # Cross-reference links
         "__OMNIBUS_LINK__": ref_link("Omnibus"),
@@ -1731,12 +2055,16 @@ function filterClientTable() {
         "__MT535_LINK__": ref_link("MT535"),
         "__MT537_LINK__": ref_link("MT537"),
         "__MT548_LINK__": ref_link("MT548"),
+        "__MT564_LINK__": ref_link("MT564"),
         "__MT566_LINK__": ref_link("MT566"),
         "__MT940_LINK__": ref_link("MT940 / MT950", "MT940"),
         "__FOP_LINK__": ref_link("FOP"),
         "__DVP_LINK__": ref_link("DvP"),
         "__SSI_LINK__": ref_link("SSI"),
         "__PSET_LINK__": ref_link("PSET"),
+        "__EX_DATE_LINK__": ref_link("Ex-Date"),
+        "__RECORD_DATE_LINK__": ref_link("Record Date"),
+        "__PAY_DATE_LINK__": ref_link("Pay Date"),
     }
 
     html_doc = html_template
@@ -1745,7 +2073,7 @@ function filterClientTable() {
 
     OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
     DASHBOARD_FILE.write_text(html_doc, encoding="utf-8")
-    print(f"Dashboard with ISO/CASS Glossary & Playbook generated: {DASHBOARD_FILE.resolve()}")
+    print(f"Full Dashboard (Trend + CA Lifecycle + Interactive KPIs + Glossary) generated: {DASHBOARD_FILE.resolve()}")
 
 
 if __name__ == "__main__":
